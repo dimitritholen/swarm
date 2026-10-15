@@ -1,0 +1,37 @@
+# Which plugins each hire loads. `swarm worker-flags <SESSION>` reads this file.
+# One line per role code (FED covers FED-01 and FED-02); _shared applies to every session, ORC-01 included.
+# MCP servers every session gets (tasqx, Playwright, Context7) live in mcp.json, not here: Claude Code skips a
+# plugin's server when the user's own config has the same one, even while that config is not loaded.
+# Entries:
+#   <name>             a plugin folder next to this file (vendored ones name their upstream in SOURCE)
+#   <plugin>@<market>  an installed marketplace plugin (`swarm install` installs missing ones)
+#   computer-use       allow Claude Code's built-in computer-use server; every other role is denied it
+# Roles not listed get _shared only. Edit freely: the next hire picks it up.
+
+_shared
+
+PRD     product-management
+BIZ     product-management
+UXR     design
+LEG     legal
+
+UXD     ui-ux-pro-max design frontend-design@claude-plugins-official computer-use
+VIS     ui-ux-pro-max computer-use
+UXW     design
+SEC     insecure-defaults supply-chain-risk-auditor
+
+DEV     superpowers
+FED     superpowers ui-ux-pro-max frontend-design@claude-plugins-official computer-use
+MOB     superpowers mobile computer-use
+INT     superpowers
+DAT     superpowers
+MLE     superpowers
+
+REV     differential-review
+QA      property-based-testing mutation-testing computer-use
+TST     computer-use
+PEN     static-analysis fp-check
+A11     design computer-use
+
+WRI     document-skills@anthropic-agent-skills
+MKT     marketing-skills

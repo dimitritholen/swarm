@@ -1,0 +1,104 @@
+#!/bin/sh
+# Swarm kit entry point. Run from the project folder the swarm should work in.
+set -e
+kit=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+# Session prefix keeps swarms in different projects apart: wordcount-ORC-01, wordcount-DEV-01, ...
+prefix=${SWARM_PREFIX:-$(basename "$PWD" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//')}
+link_dashboard() { mkdir -p .swarm && ln -sf "$kit/dashboard.html" .swarm/dashboard.html && ln -sfn "$kit/fonts" .swarm/fonts; }
+# Role code from a session name: FED-02 and wordcount-FED-02 both give FED.
+role_of() { r=${1%-[0-9]*}; echo "${r##*-}"; }
+# Flags that give a session only the kit's plugins: none of the user's plugins, skills, CLAUDE.md, hooks or
+# claude.ai connectors (plugins/settings.json), the shared MCP servers (plugins/mcp.json), then _shared plus the
+# role's line in plugins/manifest.
+# ponytail: output is word-split by the caller's $(...), so the kit path must not contain spaces.
+manifest_entries() { awk -v r="$(role_of "$1")" '$1 == "_shared" || $1 == r { for (i = 2; i <= NF; i++) print $i }' "$kit/plugins/manifest"; }
+worker_flags() {
+  cu=0 dirs="" ids=""
+  for p in $(manifest_entries "$1"); do
+    case $p in
+      computer-use) cu=1 ;;
+      # Marketplace plugins are switched on by id in --settings; a --plugin-dir load would name them after their cache folder.
+      *@*) ids="$ids $p"
+           jq -e --arg p "$p" '.plugins[$p]' ~/.claude/plugins/installed_plugins.json >/dev/null 2>&1 || echo "swarm: $p is not installed, run: swarm install" >&2 ;;
+      *) dirs="$dirs --plugin-dir $kit/plugins/$p" ;;
+    esac
+  done
+  # shellcheck disable=SC2086 # one id per argument
+  settings=$(jq -c '. + {enabledPlugins: ($ARGS.positional | map({(.): true}) | add // {})}' "$kit/plugins/settings.json" --args $ids)
+  # --disallowedTools and --mcp-config take several values, so each is followed by another flag that ends it.
+  [ $cu = 1 ] || printf -- '--disallowedTools mcp__computer-use '
+  echo "--mcp-config $kit/plugins/mcp.json --setting-sources project,local --settings $settings --no-chrome$dirs"
+}
+# computer-use is a built-in server that is switched on per project in ~/.claude.json; worker_flags denies it per role.
+# ponytail: a running Claude session can rewrite ~/.claude.json and drop this; start re-applies it every time.
+enable_computer_use() {
+  dir=$(pwd -P) tmp=$(mktemp)
+  jq --arg d "$dir" '.projects[$d].enabledMcpServers = ((.projects[$d].enabledMcpServers // []) + ["computer-use"] | unique)' ~/.claude.json > "$tmp" && cat "$tmp" > ~/.claude.json
+  rm -f "$tmp"
+}
+start() {
+  link_dashboard
+  # Workers need a git repo with a commit for worktrees. Keep the swarm log out of git, without touching .gitignore.
+  git rev-parse --verify -q HEAD >/dev/null 2>&1 || { git init -q 2>/dev/null; git commit -q --allow-empty -m "init"; }
+  grep -qx '.swarm/' "$(git rev-parse --git-path info/exclude)" 2>/dev/null || echo '.swarm/' >> "$(git rev-parse --git-path info/exclude)"
+  enable_computer_use
+  # Any words after `swarm` (or `swarm start`) become ORC-01's first message: the project idea.
+  # shellcheck disable=SC2046 # worker_flags is meant to split into flags
+  exec claude $(worker_flags ORC-01) -n "$prefix-ORC-01" --permission-mode bypassPermissions \
+    --append-system-prompt "$(cat "$kit/prompts/ORC-01.md")
+<session_prefix>$prefix</session_prefix>" ${*:+"$*"}
+}
+case "${1:-start}" in
+  start)         shift $(( $# > 0 )); start "$@" ;;
+  dashboard)     link_dashboard
+                 # No port given: take the first free one from 8765 up, so several projects can run dashboards.
+                 port=$2; [ -n "$port" ] || { port=8765; while nc -z 127.0.0.1 "$port" 2>/dev/null; do port=$((port + 1)); done; }
+                 # tasqx export of the project (named after the prefix) every 15 s: optional enrichment for the page. An empty log
+                 # and [] stand in until the real files exist, so the page never polls a missing file. --out replaces the file whole, never half-written.
+                 touch .swarm/events.jsonl; [ -f .swarm/tasqx.json ] || echo '[]' > .swarm/tasqx.json
+                 # $$ is this shell, which exec turns into the server: the loop ends with it.
+                 command -v tasqx >/dev/null && (while kill -0 $$ 2>/dev/null; do tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1; sleep 15; done) &
+                 echo "http://localhost:$port/dashboard.html"
+                 exec python3 -m http.server "$port" --bind 127.0.0.1 -d .swarm ;;
+  prefix)        echo "$prefix" ;;
+  roster)        cat "$kit/prompts/roster.md" ;;
+  worker-prompt) cat "$kit/prompts/WORKER.md"
+                 # Optional role add-on: DEV-01 and DEV-02 both read prompts/roles/DEV.md.
+                 role=$(role_of "${2:-}")
+                 [ -n "${2:-}" ] && [ -f "$kit/prompts/roles/$role.md" ] && { echo; cat "$kit/prompts/roles/$role.md"; } || true ;;
+  worker-flags)  [ -n "${2:-}" ] || { echo "usage: swarm worker-flags <SESSION>" >&2; exit 1; }
+                 worker_flags "$2" ;;
+  install)       # Install the marketplace plugins plugins/manifest names. A plugin you did not have stays disabled for your own
+                 # sessions: workers switch it on per session. Also fetches the pinned MCP packages once, so hires start fast.
+                 jq -e '."anthropic-agent-skills"' ~/.claude/plugins/known_marketplaces.json >/dev/null 2>&1 || claude plugin marketplace add anthropics/skills
+                 for p in $(awk '!/^#/ { for (i = 2; i <= NF; i++) if ($i ~ /@/) print $i }' "$kit/plugins/manifest" | sort -u); do
+                   if jq -e --arg p "$p" '.plugins[$p]' ~/.claude/plugins/installed_plugins.json >/dev/null 2>&1; then echo "ok  $p"
+                   else claude plugin install "$p" && claude plugin disable "$p" --scope user; fi
+                 done
+                 for pkg in $(jq -r '.. | .args? // empty | map(select(test("^@?[a-z0-9-]+(/[a-z0-9-]+)?@[0-9]"))) | .[]' "$kit/plugins/mcp.json" "$kit"/plugins/*/.mcp.json); do
+                   npm cache add "$pkg" >/dev/null 2>&1 && echo "ok  $pkg" || echo "swarm: could not fetch $pkg" >&2
+                 done ;;
+  check)         # Start each role headless (one haiku call each) and compare what loaded with plugins/manifest: exactly its
+                 # plugins (Claude Code's built-ins aside), plus every MCP server in mcp.json and in its plugins, all connected.
+                 shift; tmp=$(mktemp -d) fail=0
+                 roles=${*:-"ORC $(awk '!/^#/ && NF > 1 { print $1 }' "$kit/plugins/manifest")"}
+                 for r in $roles; do
+                   # shellcheck disable=SC2046
+                   (cd "$tmp" && claude -p ok --model haiku --max-turns 1 --no-session-persistence --output-format stream-json --verbose \
+                      $(worker_flags "$r-01" 2>/dev/null) </dev/null 2>/dev/null | grep -m1 '"subtype":"init"' > "$tmp/$r.json")
+                   want=$(for p in $(manifest_entries "$r-01"); do case $p in (computer-use) ;; (*@*) echo "$p" ;; (*) echo "$p@inline" ;; esac; done | sort | tr '\n' ' ')
+                   got=$(jq -r '.plugins[].source | select(endswith("@builtin") | not)' "$tmp/$r.json" 2>/dev/null | sort | tr '\n' ' ')
+                   mcp=$(jq -r '[.mcp_servers[] | "\(.name)=\(.status)"] | join(" ")' "$tmp/$r.json" 2>/dev/null)
+                   need=$(for p in $(manifest_entries "$r-01") ""; do [ -f "$kit/plugins/$p/.mcp.json" ] && jq -r --arg p "$p" 'keys[] | "plugin:\($p):\(.)"' "$kit/plugins/$p/.mcp.json"; done
+                          jq -r '.mcpServers | keys[]' "$kit/plugins/mcp.json")
+                   bad=$(for s in $need; do case " $mcp " in (*" $s=connected "*) ;; (*) echo "$s" ;; esac; done | tr '\n' ' ')
+                   extra=$(jq -r --arg need " $(echo $need) " '.mcp_servers[] | select(.name as $n | $need | contains(" \($n) ") | not) | .name' "$tmp/$r.json" 2>/dev/null | tr '\n' ' ')
+                   # Nothing personal leaks in: no skill from ~/.claude/skills, no auto-memory (tasqx is the swarm's memory).
+                   leak=$(jq -r --arg mine " $(ls ~/.claude/skills 2>/dev/null | tr '\n' ' ') " '(.skills[] | select(. as $s | $mine | contains(" \($s) "))), (.memory_paths // empty | "auto-memory")' "$tmp/$r.json" 2>/dev/null | tr '\n' ' ')
+                   if [ -s "$tmp/$r.json" ] && [ "$want" = "$got" ] && [ -z "$bad$extra$leak" ]; then echo "ok    $r: $got"
+                   else fail=1; echo "FAIL  $r: plugins want [$want] got [$got]${bad:+ not connected: $bad}${extra:+ unexpected: $extra}${leak:+ leaked: $leak}"; fi
+                 done
+                 rm -rf "${tmp:?}"; exit $fail ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | worker-prompt [SESSION] | worker-flags SESSION | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix)" ;;
+  *)             start "$@" ;;
+esac

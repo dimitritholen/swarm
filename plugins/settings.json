@@ -1,0 +1,5 @@
+{
+  "disableClaudeAiConnectors": true,
+  "autoMemoryEnabled": false,
+  "includeCoAuthoredBy": false
+}

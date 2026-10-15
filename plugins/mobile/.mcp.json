@@ -1,0 +1,4 @@
+{
+  "mobile": { "command": "npx", "args": ["-y", "@mobilenext/mobile-mcp@1.0.11"] },
+  "xcodebuild": { "command": "npx", "args": ["-y", "xcodebuildmcp@2.7.0", "mcp"] }
+}

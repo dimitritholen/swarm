@@ -1,0 +1,12 @@
+# macOS
+.DS_Store
+
+# Local tool state
+.claude/
+.nodeterm/
+.playwright-mcp/
+
+# Swarm runs: the replay log and artifacts of a run in this folder, and the test project it built
+.swarm/
+wordcount/
+swarm-dashboard-handoff/

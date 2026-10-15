@@ -1,0 +1,16 @@
+#!/bin/sh
+# Append one replayable event to the project's .swarm/events.jsonl.
+# The log is $SWARM_LOG, else the nearest .swarm/ at or above the current folder, else ./.swarm/.
+# Usage: swarm-log <actor> <type> <task|-> <summary> [json-data]
+# ponytail: relies on O_APPEND atomicity for short lines; switch to flock if lines exceed ~4KB.
+set -e
+[ $# -ge 4 ] || { echo "usage: swarm-log <actor> <type> <task|-> <summary> [json-data]" >&2; exit 2; }
+if [ -z "$SWARM_LOG" ]; then
+  d=$PWD; while [ "$d" != / ] && [ ! -d "$d/.swarm" ]; do d=$(dirname "$d"); done
+  [ -d "$d/.swarm" ] || { d=$PWD; mkdir -p .swarm; }
+  SWARM_LOG=$d/.swarm/events.jsonl
+fi
+jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg actor "$1" --arg type "$2" \
+  --arg task "$3" --arg summary "$4" --argjson data "${5:-null}" \
+  '{ts:$ts, actor:$actor, type:$type, task:(if $task=="-" then null else $task end), summary:$summary, data:($data // {})}' \
+  >> "$SWARM_LOG"

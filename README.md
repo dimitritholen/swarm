@@ -1,0 +1,313 @@
+# Swarm
+
+A team of Claude Code agents that takes a project from a one-line idea to a finished, reviewed result on its own. One orchestrator, **ORC-01**, acts as product owner and project manager. It never writes code itself. Instead it:
+
+- hires the workers it needs from a fixed roster of 33 roles
+- has a planner (PLN-01) split the work into tasks in [tasqx](#requirements), each with acceptance checks and a project-wide Definition of Done
+- briefs each worker and has every result reviewed by a different worker
+- records each decision and its reason
+- releases workers when they're done
+
+Everything that happens is appended to a replay log, and a live dashboard shows who is hired, who is working, and the full history.
+
+```text
+              you: "Project: a CLI that counts words in a file. Go."
+                                     │
+                                     ▼
+ ┌──────────────────────┐  hire / brief / review   ┌───────────────────┐
+ │ wordcount-ORC-01     │ ───────────────────────> │ wordcount-DEV-01  │
+ │ product owner + PM   │ <─────────────────────── │ wordcount-QA-01   │
+ └──────────┬───────────┘    DONE / PASS / FAIL    └─────────┬─────────┘
+            │  tasks, checks, rulings                        │
+            ▼                                                ▼
+         tasqx  ─────────  .swarm/events.jsonl  ───>  dashboard.html
+```
+
+## Requirements
+
+- **Claude Code** (`claude` on your PATH), with support for background sessions (`claude --bg`)
+- **tasqx** on your PATH. It is the swarm's shared backlog and memory, and every session gets its MCP server from `plugins/mcp.json`.
+- `jq` and `python3`. Both ship with macOS.
+- `node` and `npx`, for the MCP servers every worker gets (Playwright, Context7)
+- `~/.local/bin` on your PATH
+- For computer use (UXD, VIS, FED, MOB, QA, TST, A11): macOS and a Pro or Max plan. For MOB: Xcode, and the Android SDK if the app targets Android.
+
+## Install
+
+Link the two commands onto your PATH once. Kit edits then apply to every project.
+
+```sh
+ln -sf ~/projects/swarm/bin/swarm     ~/.local/bin/swarm
+ln -sf ~/projects/swarm/bin/swarm-log ~/.local/bin/swarm-log
+swarm install     # marketplace plugins and MCP packages the roles use (see Tools and skills)
+swarm check       # starts each role once and confirms it loads exactly its tools
+```
+
+## Quick start
+
+```sh
+cd ~/projects/my-idea
+claude                                           # once per new folder: accept the trust prompt, then /exit
+swarm "Project: a CLI that counts words in a file. Go."   # starts my-idea-ORC-01 with the idea
+```
+
+Or run `swarm` on its own and type the idea at ORC-01's prompt. Run it from the project's folder, never from the kit folder, or the swarm builds inside the kit.
+
+In a second terminal, start the dashboard:
+
+```sh
+swarm dashboard          # prints http://localhost:8765/dashboard.html
+```
+
+In nodeterm, add a **Browser** node and point it at that URL.
+
+> ⚠️ ORC-01 and every worker run with `--permission-mode bypassPermissions`, which means any agent can run any command without asking. That is what makes the swarm autonomous. Run it in a sandbox, VM or throwaway folder, and never run it with production credentials on hand.
+
+## Commands
+
+| Command | What it does |
+|---------|--------------|
+| `swarm ["<idea>"]` / `swarm start ["<idea>"]` | Starts `<prefix>-ORC-01` in the current folder, with the idea as its first message. Creates a git repo with a first commit if there is none, and keeps `.swarm/` out of git. |
+| `swarm help` | Prints usage |
+| `swarm dashboard [port]` | Serves the live dashboard for this folder, on the first free port from 8765 up unless you give one |
+| `swarm prefix` | Prints this folder's session prefix |
+| `swarm roster` | Prints the roster |
+| `swarm worker-prompt [SESSION]` | Prints the shared worker prompt, plus that role's add-on if it has one |
+| `swarm worker-flags SESSION` | Prints the flags that give a session its tools: isolation, the shared MCP servers and the role's plugins |
+| `swarm install` | Installs the marketplace plugins in `plugins/manifest` (left disabled for your own sessions) and pre-fetches the pinned MCP packages |
+| `swarm check [ROLE...]` | Starts each role headless (one haiku call each) and fails if it loads a plugin, MCP server, skill or memory it should not, or misses one it should |
+| `swarm-log <actor> <type> <task\|-> "<summary>" '[json]'` | Appends one event to the replay log |
+
+## How it works
+
+**Lifecycle.** ORC-01 works each project through seven phases: intake → spec → plan → execute → verify → integrate → close. It decides scope itself and messages you only when:
+- the goal is unclear enough that a wrong guess would waste the whole project
+- an action is irreversible or outward-facing (deploy, publish, spend money)
+- the swarm is stuck
+- it needs credentials that no worker has
+
+**Planning.** ORC-01 hires PLN-01 to turn the approved scope into a backlog:
+- a **Definition of Done** for the project, stored once as a standing tasqx memory entry
+- vertical-slice milestones, the first one running end to end
+- tasks of 4h or less for one role each, with a verb-first title, 3 to 7 binary checks, real dependencies only, a `role-<code>` tag and a milestone tag
+
+ORC-01 reviews the plan against the goal and sends it back with specific gaps until it holds.
+
+**Hiring.** ORC-01 starts each worker as a background Claude session:
+
+```sh
+claude --bg $(swarm worker-flags DEV-01) -n my-idea-DEV-01 --model sonnet --effort medium --permission-mode bypassPermissions \
+  --append-system-prompt "$(swarm worker-prompt DEV-01)" \
+  "You are my-idea-DEV-01, Backend engineer. Strong at: … Your orchestrator is my-idea-ORC-01. …"
+```
+
+It hires only the roles the plan needs and stops them with `claude stop <id>` when their work is done.
+
+**Tools and skills.** Every session, ORC-01 included, starts from a clean setup. `swarm worker-flags` removes everything personal:
+- your plugins and skills
+- `~/.claude/CLAUDE.md`, your hooks and auto-memory
+- the claude.ai connectors (Gmail, Slack, Stripe, …)
+- the Chrome extension
+
+It then adds two layers:
+- **Every session:** tasqx, Playwright (headless, with its own browser profile per worker) and Context7, from `plugins/mcp.json`.
+- **Per role:** the plugins on that role's line in `plugins/manifest`. Each role's add-on tells the worker when to use them (`<role_tools>`).
+
+| Roles | Gets |
+|-------|------|
+| PRD, BIZ | product-management (`write-spec`, `competitive-brief`) |
+| UXR, UXW, A11 | design (`user-research`, `research-synthesis`, `ux-copy`, `accessibility-review`, `design-critique`) |
+| LEG | legal (`compliance-check`, `legal-risk-assessment`) |
+| UXD | ui-ux-pro-max, frontend-design, design, computer use |
+| VIS | ui-ux-pro-max, computer use |
+| FED | superpowers, ui-ux-pro-max, frontend-design, computer use |
+| DEV, INT, DAT, MLE | superpowers (`test-driven-development`, `systematic-debugging`, `verification-before-completion`) |
+| MOB | superpowers, mobile (mobile-mcp, XcodeBuildMCP), computer use |
+| SEC | Trail of Bits `insecure-defaults`, `supply-chain-risk-auditor` |
+| REV | Trail of Bits `differential-review` |
+| QA | Trail of Bits `property-based-testing`, `mutation-testing`, computer use |
+| TST | computer use (native apps only; screenshots go through Playwright) |
+| PEN | Trail of Bits `static-analysis` (Semgrep, CodeQL), `fp-check` |
+| PRF, A11 | Lighthouse and pa11y through `npx`, named in their add-ons, with no plugin needed |
+| WRI | Anthropic `document-skills` (docx, pdf, xlsx, pptx) |
+| MKT | marketing-skills (`copywriting`, `copy-editing`) |
+| PLN, RES, ARC, DBA, OPS, SRE, REL, FIN, DRL, SUP, ORC | the shared layer only |
+
+**Sources:**
+- **Community skills** are copied into `plugins/<name>/` at a pinned commit. Each folder's `SOURCE` file names the upstream repo and commit, and its licence sits next to it.
+- **Official plugins** (`frontend-design`, `document-skills`) come from their marketplaces through `swarm install`.
+
+**Computer use** controls the real screen, which every worker shares with you. `swarm start` turns it on for the project folder, and every role without `computer-use` on its manifest line is denied it. Workers use Playwright for anything a browser can show.
+
+**Models.** Each roster row has a default model:
+- `opus` for judgment roles: planning, specs, architecture, security, review, QA
+- `sonnet` for building and writing roles
+- `haiku` for rote roles: release notes, cost tracking, support triage
+
+ORC-01 moves a hire down a tier for narrow, fully specified work, and up (to `opus` or `fable`, with `--effort high`) for novel or hard-to-undo work. A reviewer is never on a weaker model than the builder it reviews. A task that fails review twice goes to a fresh worker one tier up. Every hire logs its model, and the dashboard shows it next to the worker's name.
+
+**Messaging.** ORC-01 and the workers talk through `SendMessage`. Briefs are short and point to the task in tasqx. Workers reply with fixed messages:
+
+```text
+DONE #1340
+BLOCKED #1341: needs a database schema first
+PASS #1340
+FAIL #1340: check 3 (empty file returns 0) fails
+```
+
+**Spec and quality bar.** Every project gets a spec from PRD-01, however small:
+- what an excellent result looks like, not just a working one
+- known-answer examples, from input to expected output, including the hard cases
+
+RES-01 or ARC-01 runs a spike on anything that depends on how the real world behaves, before any code is written. ORC-01 always has PLN-01 plan, and the spec's known-answer examples become checks.
+
+**Review.** No task is done on the word of the worker who did it. A different worker reviews it against the task's checks. QA also checks a sample of the answers against an independent source, so output that is well formatted but wrong fails.
+
+**Merging.** Each task is built in its own git worktree on the branch `task/<id>`. After a review PASS and a test PASS from TST-01 on the release build, ORC-01 sends `MERGE #<id>`. The builder then:
+1. rebases onto `main` and runs the tests
+2. fast-forwards `main`
+3. removes the worktree and the branch
+4. replies `MERGED #<id>`
+
+Only then is the task completed. A project closes only when `git worktree list` shows just `main`.
+
+**Acceptance.** At the end of each milestone, QA runs the whole product on `main` from a clean checkout. Then PRD-01 uses it as the target user would and replies ACCEPT or REJECT. Every gap becomes a new task.
+
+**Advice.** Before a decision that is hard to undo, ORC-01 asks the role that knows the area (ARC-01, SEC-01, LEG-01, UXR-01, FIN-01) for an answer of at most 150 words. It makes the decision itself and records whose advice it took.
+
+**Session prefix.** Every session is named `<prefix>-<role>`, and the prefix is taken from the project folder's name. That way several projects can run swarms at the same time without messaging each other's agents:
+
+```sh
+cd ~/projects/My\ Proj_2 && swarm prefix                    # My-Proj-2
+SWARM_PREFIX=demo swarm                                     # starts demo-ORC-01
+```
+
+## Roles
+
+ORC-01 hires from `prompts/roster.md`. Each role lists what it's strong at and what it's not for, and ORC-01 never assigns a task to a role that lists it under "not for".
+
+| Phase | Roles |
+|-------|-------|
+| Discovery & product | PRD-01 product manager · PLN-01 delivery planner · RES-01 researcher · UXR-01 UX researcher · BIZ-01 business analyst · LEG-01 legal / compliance |
+| Design | ARC-01 architect · UXD-01 UX/UI designer · VIS-01 visual / brand designer · UXW-01 UX writer · DBA-01 database engineer · SEC-01 security architect |
+| Build | DEV-01 backend · FED-01 / FED-02 frontend · MOB-01 mobile · INT-01 integrations · MLE-01 ML / AI · DAT-01 data engineer |
+| Quality | REV-01 code reviewer · QA-01 QA / test · PEN-01 security tester · PRF-01 performance · A11-01 accessibility · TST-01 tester |
+| Release & ops | OPS-01 DevOps · REL-01 release manager · SRE-01 reliability · FIN-01 cloud cost |
+| Docs & go-to-market | WRI-01 technical writer · MKT-01 marketing · SUP-01 support · DRL-01 developer relations |
+
+A design team for a UI product: UXR-01 researches users, UXD-01 designs flows and screens, VIS-01 sets the look, and UXW-01 writes the interface text. FED-01 and FED-02 build in parallel, and A11-01 audits the result.
+
+## The replay log
+
+Each project gets `.swarm/events.jsonl`, append-only, one JSON event per line. Every agent writes its own events as they happen. A worker in a subfolder still reaches the right file, because `swarm-log` uses the nearest `.swarm/` at or above the current folder. Set `SWARM_LOG` to override.
+
+```json
+{"ts":"2026-10-14T22:15:02Z","actor":"wordcount-ORC-01","type":"hire","task":null,"summary":"Hired DEV-01","data":{"session":"wordcount-DEV-01","reason":"build the CLI"}}
+{"ts":"2026-10-14T22:15:40Z","actor":"wordcount-ORC-01","type":"decision","task":null,"summary":"Use Go stdlib only","data":{"why":"zero deps","advised_by":["wordcount-ARC-01"]}}
+{"ts":"2026-10-14T22:19:11Z","actor":"wordcount-QA-01","type":"review_pass","task":"1340","summary":"7/7 checks pass","data":{}}
+```
+
+**Event types**
+
+| From | Types |
+|------|-------|
+| ORC-01 | `project_start` `project_close` `phase` `hire` `release` `task_create` `assign` `reassign` `decision` `advice_request` `message` `review_assign` `test_assign` `task_complete` `escalate` `stall` |
+| Workers | `task_start` `delivered` `merged` `blocked` `review_pass` `review_fail` `test_pass` `test_fail` `advice` `decision` `message` |
+
+Any event can carry `"artifacts":[{"path":"artifacts/<task>/<file>","caption":"…","kind":"screenshot"}]`. Workers save the files under `.swarm/artifacts/`, and the dashboard shows images as thumbnails on the task.
+
+Each `message` event carries the full text, so the log captures the whole conversation, not just the outcomes.
+
+Useful queries:
+
+```sh
+jq -r '"\(.ts) \(.actor) \(.type) \(.summary)"' .swarm/events.jsonl   # readable timeline
+jq 'select(.type=="decision")' .swarm/events.jsonl                    # every ruling and why
+jq -r 'select(.type=="hire") | .data.session' .swarm/events.jsonl     # who was hired
+tail -f .swarm/events.jsonl                                           # follow live
+```
+
+## The dashboard
+
+`swarm dashboard` serves `.swarm/` on localhost. The page re-reads the log every 2 seconds and shows:
+
+- **Header:** the goal, the lifecycle phase, progress, a decisions log, and a banner whenever ORC-01 escalates to you
+- **Team:** a rail of every active worker (status, role, model), with a full roster grouped by roster section
+- **Board:** five lanes (Backlog, Doing, Review, Test, Done) with search and filters by milestone, tag, priority, agent, needs-attention and waiting-on-dependencies
+- **Task panel:** checks, findings, screenshots, delivery, dependencies, decisions with the advice behind them, and the task's full activity
+
+While it serves, `swarm dashboard` writes `.swarm/tasqx.json` every 15 seconds (`tasqx export project:<prefix>`), and the dashboard adds priority, urgency, tags, estimates and annotations from it. Without tasqx the page works on the log alone.
+
+Filters are kept in the URL hash, so a filtered board can be bookmarked. Esc closes the lightbox, then the drawer; ← and → move through screenshots. The derivation rules are tested with `node --test test/`, and `DECISIONS.md` lists where the build departs from the design handoff.
+
+Each project's dashboard takes the first free port from 8765 up and prints its URL.
+
+## Customising
+
+| File | Change it to |
+|------|--------------|
+| `prompts/roster.md` | Add, remove or retune roles and their default models. ORC-01 never hires a role that isn't listed here. |
+| `prompts/ORC-01.md` | Change how the orchestrator plans, assigns, decides and escalates |
+| `prompts/WORKER.md` | Change the rules every worker follows |
+| `prompts/roles/<CODE>.md` | Give one role its own method and quality bar (see [Role add-ons](#role-add-ons)) |
+| `plugins/manifest` | Give a role more or fewer plugins, or computer use. Add a plugin by copying its folder into `plugins/`, or by naming a marketplace id and running `swarm install`. Run `swarm check <CODE>` afterwards. |
+| `plugins/mcp.json` | Change the MCP servers every session gets |
+| `plugins/settings.json` | Change the Claude Code settings every session gets |
+| `dashboard.html` | Change the live view. Its state is worked out from the log alone. |
+
+### Role add-ons
+
+Every worker gets `prompts/WORKER.md`. A role that needs its own method also gets `prompts/roles/<CODE>.md` appended after it. The code is the session name without its prefix and number, so `myapp-FED-02` reads `roles/FED.md`. Roles without a file run on the shared prompt alone. A role with extra tools has a `<role_tools>` section that says when to use each one. Some add-ons hold only that section.
+
+| Add-on | Focus |
+|--------|-------|
+| `PLN.md` | Definition of Done, vertical slices, task sizing, binary checks, dependency graph, a quality bar the plan must pass |
+| `TST.md` | Release-build test runs after review, on every target platform, with screenshot evidence attached to the log |
+| `QA.md` | Adversarial testing from a clean setup, evidence for every check, edge-case attacks, regression tests, never fixes product code |
+| `REV.md` | Diff and caller review in priority order (correctness, security, scope, simplicity, tests), blocker/major/minor findings with `path:line` |
+| `PEN.md` | Threat model, dependency and secrets scans, OWASP manual tests, localhost only, proof-of-concept findings with severity |
+| `UXD.md` | Flows first, HTML/CSS mockups with every state, 360px and 1280px, accessibility built in, screenshot check, handover spec |
+| `VIS.md` | Brand direction, design tokens in CSS with dark mode and checked contrast, SVG assets, a brand sheet and guide |
+
+To add one, write `prompts/roles/<CODE>.md` with a `<role_focus>`, a `<method>` and a `<delivery>` or `<verdict>` section. Check what a worker will get with `swarm worker-prompt <CODE>-01`.
+
+A lean core is enough for most projects: PLN, ARC, DEV, FED, REV, QA, OPS and WRI. For a UI-heavy product, add UXD, VIS and UXW. ORC-01 adds other roles only when a task needs them.
+
+## Layout
+
+```text
+swarm/
+├── bin/
+│   ├── swarm            launcher: start, dashboard, prefix, roster, worker-prompt, worker-flags, install, check
+│   └── swarm-log        appends one event to .swarm/events.jsonl
+├── plugins/
+│   ├── manifest         which plugins each role loads, and who gets computer use
+│   ├── mcp.json         MCP servers every session gets: tasqx, Playwright, Context7
+│   ├── settings.json    settings every session gets: no claude.ai connectors, no auto-memory, no co-author line
+│   └── <plugin>/        vendored plugins (SOURCE names the upstream commit) and the kit's own mobile plugin
+├── prompts/
+│   ├── ORC-01.md        orchestrator system prompt
+│   ├── WORKER.md        shared worker system prompt
+│   ├── roles/           per-role add-ons: method, quality bar and <role_tools>
+│   └── roster.md        the 33 roles ORC-01 can hire
+├── dashboard.html       live view (linked into each project's .swarm/), one file with no build step
+├── fonts/               the dashboard's two webfonts (OFL), linked next to it
+├── test/                derivation tests for the dashboard: node --test test/
+└── README.md
+
+<your project>/.swarm/
+├── events.jsonl         the replay log
+├── artifacts/<task>/    screenshots and other evidence the workers attach to events
+├── tasqx.json           tasqx export of the project, refreshed by `swarm dashboard`
+├── dashboard.html       link back to the kit
+└── fonts/               link back to the kit
+```
+
+## Known limits
+
+- Timestamps are to the second. Events within the same second are ordered by their position in the file.
+- Very long log lines (about 4KB and up) written by two agents at the same instant could interleave.
+- Computer use is switched on per folder in `~/.claude.json`. A Claude session that is running at that moment can write the file back without it. `swarm start` sets it again on every start.
+- Many workers starting at once can trip over npx's shared cache. `swarm install` pre-fetches the pinned MCP packages. If a server still fails, clear its folder in `~/.npm/_npx`.
+- Language servers (LSP) are not set up, because none are installed here. To add them, install the binary (for example `typescript-language-server`), then add `typescript-lsp@claude-plugins-official` to a role in `plugins/manifest`.
+- Plugin paths and the kit path must not contain spaces, because `$(swarm worker-flags …)` is split on whitespace.

@@ -1,0 +1,660 @@
+{
+  "tasks": [
+    {
+      "short_id": 1341,
+      "title": "Scaffold Go module and cobra CLI skeleton",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 4.1,
+      "tags": [
+        "scaffold",
+        "role-dev",
+        "m1"
+      ],
+      "estimate": "PT30M",
+      "tracked_seconds": 840,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1341-0",
+          "body": "Scaffold Go module and cobra CLI skeleton. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: go.mod. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:00Z"
+        },
+        {
+          "id": "a-1341-1",
+          "body": "Delivered scaffold go module and cobra cli skeleton on task/1341 @c898742. Files: go.mod, main.go, cmd/root.go, Makefile. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:23:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1342,
+      "title": "Build WHOIS client with a per-TLD server map",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 6.4,
+      "tags": [
+        "lookup",
+        "role-int",
+        "m1"
+      ],
+      "estimate": "PT1H",
+      "tracked_seconds": 1260,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1342-0",
+          "body": "Build WHOIS client with a per-TLD server map. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: whois/whois.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:03Z"
+        },
+        {
+          "id": "a-1342-1",
+          "body": "Delivered build whois client with a per-tld server map on task/1342 @66cfedd. Files: whois/whois.go, whois/servers.go, whois/whois_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:25:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1343,
+      "title": "Build RDAP lookup with WHOIS fallback",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 6.6,
+      "tags": [
+        "lookup",
+        "role-int",
+        "m1"
+      ],
+      "estimate": "PT1H",
+      "tracked_seconds": 1560,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1343-0",
+          "body": "Build RDAP lookup with WHOIS fallback. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: rdap/rdap.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:06Z"
+        },
+        {
+          "id": "a-1343-1",
+          "body": "Delivered build rdap lookup with whois fallback on task/1343 @0507678. Files: rdap/rdap.go, rdap/bootstrap.go, check.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:36:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1344,
+      "title": "Read config file with environment overrides",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 3.9,
+      "tags": [
+        "cli",
+        "role-dev",
+        "m1"
+      ],
+      "estimate": "PT45M",
+      "tracked_seconds": 900,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1344-0",
+          "body": "Read config file with environment overrides. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: config/config.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:09Z"
+        },
+        {
+          "id": "a-1344-1",
+          "body": "Delivered read config file with environment overrides on task/1344 @a33ee14. Files: config/config.go, config/config_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:30:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1345,
+      "title": "Ship CLI slice: domain-check <domain> reports available, taken or unknown",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 7.2,
+      "tags": [
+        "cli",
+        "lookup",
+        "role-dev",
+        "m1"
+      ],
+      "estimate": "PT1H",
+      "tracked_seconds": 1860,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1345-0",
+          "body": "Ship CLI slice: domain-check <domain> reports available, taken or unknown. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: cmd/check.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:12Z"
+        },
+        {
+          "id": "a-1345-1",
+          "body": "Delivered ship cli slice: domain-check <domain> reports available, taken or unknown on task/1345 @41765af. Files: cmd/check.go, check.go, check_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:43:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1346,
+      "title": "List available alternatives when the domain is taken",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 5.1,
+      "tags": [
+        "cli",
+        "role-dev",
+        "m1"
+      ],
+      "estimate": "PT1H",
+      "tracked_seconds": 2280,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1346-0",
+          "body": "List available alternatives when the domain is taken. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: suggest.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:15Z"
+        },
+        {
+          "id": "a-1346-1",
+          "body": "Delivered list available alternatives when the domain is taken on task/1346 @dfadd4a. Files: suggest.go, suggest_test.go, README.md. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T08:08:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1347,
+      "title": "Integrate m2: end-to-end run against live registries",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 8.3,
+      "tags": [
+        "test",
+        "role-qa",
+        "m2"
+      ],
+      "estimate": "PT1H",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1347-0",
+          "body": "Integrate m2: end-to-end run against live registries. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:18Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1348,
+      "title": "Fix README example and test bootstrap caching (follow-up of #1346 review)",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "L",
+      "urgency": 2.4,
+      "tags": [
+        "docs",
+        "role-dev",
+        "m1"
+      ],
+      "estimate": "PT15M",
+      "tracked_seconds": 180,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1348-0",
+          "body": "Fix README example and test bootstrap caching (follow-up of #1346 review). Inputs: spec examples in docs/spec.md and the rulings in memory. Output: README.md. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:21Z"
+        },
+        {
+          "id": "a-1348-1",
+          "body": "Delivered fix readme example and test bootstrap caching (follow-up of #1346 review) on task/1348 @6e65302. Files: README.md, rdap_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T08:22:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1349,
+      "title": "Define the JSON output schema and --json flag",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 4.4,
+      "tags": [
+        "output",
+        "role-dba",
+        "m2"
+      ],
+      "estimate": "PT30M",
+      "tracked_seconds": 1140,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1349-0",
+          "body": "Define the JSON output schema and --json flag. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: output/json.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:24Z"
+        },
+        {
+          "id": "a-1349-1",
+          "body": "Delivered define the json output schema and --json flag on task/1349 @ba5441b. Files: output/json.go, schema/v1.json. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:25:30Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1350,
+      "title": "Add bulk mode: check a list of domains from a file or stdin",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 7.8,
+      "tags": [
+        "cli",
+        "perf",
+        "role-dev",
+        "m2"
+      ],
+      "estimate": "PT2H",
+      "tracked_seconds": 3120,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1350-0",
+          "body": "Add bulk mode: check a list of domains from a file or stdin. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: cmd/bulk.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:27Z"
+        },
+        {
+          "id": "a-1350-1",
+          "body": "Delivered add bulk mode: check a list of domains from a file or stdin on task/1350 @588bbb6. Files: cmd/bulk.go, bulk/pool.go, bulk/pool_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T08:19:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1351,
+      "title": "Add a rate limiter per WHOIS host (token bucket)",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 6.9,
+      "tags": [
+        "lookup",
+        "perf",
+        "role-int",
+        "m2"
+      ],
+      "estimate": "PT1H",
+      "tracked_seconds": 1980,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1351-0",
+          "body": "Add a rate limiter per WHOIS host (token bucket). Inputs: spec examples in docs/spec.md and the rulings in memory. Output: whois/limiter.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:30Z"
+        },
+        {
+          "id": "a-1351-1",
+          "body": "Delivered add a rate limiter per whois host (token bucket) on task/1351 @f6c3351. Files: whois/limiter.go, whois/limiter_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:49:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1352,
+      "title": "Cache lookups in SQLite with a TTL",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 5.4,
+      "tags": [
+        "perf",
+        "role-dba",
+        "m2"
+      ],
+      "estimate": "PT1H",
+      "tracked_seconds": 2460,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1352-0",
+          "body": "Cache lookups in SQLite with a TTL. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: cache/cache.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:33Z"
+        },
+        {
+          "id": "a-1352-1",
+          "body": "Delivered cache lookups in sqlite with a ttl on task/1352 @94faaec. Files: cache/cache.go, cache/cache_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:44:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1353,
+      "title": "Support IDN input: punycode-encode Unicode domains",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 4.8,
+      "tags": [
+        "lookup",
+        "role-dba",
+        "m2"
+      ],
+      "estimate": "PT45M",
+      "tracked_seconds": 2160,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1353-0",
+          "body": "Support IDN input: punycode-encode Unicode domains. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: idn.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:36Z"
+        },
+        {
+          "id": "a-1353-1",
+          "body": "Delivered support idn input: punycode-encode unicode domains on task/1353 @3332287. Files: idn.go, idn_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:59:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1354,
+      "title": "Set bulk exit codes: 1 if any domain is taken",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 6.1,
+      "tags": [
+        "cli",
+        "role-dev",
+        "m2"
+      ],
+      "estimate": "PT20M",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1354-0",
+          "body": "Set bulk exit codes: 1 if any domain is taken. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:39Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1355,
+      "title": "Retry transient network errors with exponential backoff",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 5.2,
+      "tags": [
+        "lookup",
+        "role-int",
+        "m2"
+      ],
+      "estimate": "PT45M",
+      "tracked_seconds": 2460,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1355-0",
+          "body": "Retry transient network errors with exponential backoff. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: retry.go. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:42Z"
+        },
+        {
+          "id": "a-1355-1",
+          "body": "Delivered retry transient network errors with exponential backoff on task/1355 @6fa11bd. Files: retry.go, retry_test.go. Verified with go test -race and the spec examples. Skipped: nothing.",
+          "created": "2026-10-15T07:58:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1356,
+      "title": "Look up first-year price via the Porkbun API",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 4.6,
+      "tags": [
+        "lookup",
+        "role-int",
+        "m3"
+      ],
+      "estimate": "PT1H",
+      "tracked_seconds": 1620,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1356-0",
+          "body": "Look up first-year price via the Porkbun API. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:45Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1357,
+      "title": "Write --help text and examples for every command",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "L",
+      "urgency": 2.1,
+      "tags": [
+        "docs",
+        "role-uxw",
+        "m3"
+      ],
+      "estimate": "PT15M",
+      "tracked_seconds": 2100,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1357-0",
+          "body": "Write --help text and examples for every command. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:48Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1358,
+      "title": "Auto-update the TLD list from the IANA root zone",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 4.3,
+      "tags": [
+        "lookup",
+        "role-dat",
+        "m2"
+      ],
+      "estimate": "PT1H",
+      "tracked_seconds": 2820,
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1358-0",
+          "body": "Auto-update the TLD list from the IANA root zone. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:51Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1359,
+      "title": "Colour the table output, respect --no-color",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "L",
+      "urgency": 2.6,
+      "tags": [
+        "output",
+        "role-uxw",
+        "m3"
+      ],
+      "estimate": "PT30M",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1359-0",
+          "body": "Colour the table output, respect --no-color. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:54Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1360,
+      "title": "Add watch mode: re-check every N minutes and notify",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "L",
+      "urgency": 1.9,
+      "tags": [
+        "cli",
+        "role-dev",
+        "m3"
+      ],
+      "estimate": "PT1H",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1360-0",
+          "body": "Add watch mode: re-check every N minutes and notify. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:11:57Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1361,
+      "title": "Release with goreleaser and a Homebrew tap",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 6.3,
+      "tags": [
+        "release",
+        "role-ops",
+        "m3"
+      ],
+      "estimate": "PT1H",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1361-0",
+          "body": "Release with goreleaser and a Homebrew tap. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:12:00Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1362,
+      "title": "Write the man page and README usage section",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "H",
+      "urgency": 12.6,
+      "tags": [
+        "docs",
+        "role-wri",
+        "m3"
+      ],
+      "estimate": "PT30M",
+      "due": "2026-10-14T17:00:00Z",
+      "annotations": [
+        {
+          "id": "a-1362-0",
+          "body": "Write the man page and README usage section. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:12:03Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1363,
+      "title": "Support Windows: config path and colour handling",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 3.4,
+      "tags": [
+        "cli",
+        "role-ops",
+        "m3"
+      ],
+      "estimate": "PT45M",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1363-0",
+          "body": "Support Windows: config path and colour handling. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:12:06Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1364,
+      "title": "Benchmark bulk mode on 10,000 domains",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 4,
+      "tags": [
+        "perf",
+        "role-prf",
+        "m3"
+      ],
+      "estimate": "PT30M",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1364-0",
+          "body": "Benchmark bulk mode on 10,000 domains. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:12:09Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1365,
+      "title": "Flag premium domains",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "L",
+      "urgency": 1.8,
+      "tags": [
+        "lookup",
+        "role-int",
+        "m3"
+      ],
+      "estimate": "PT45M",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1365-0",
+          "body": "Flag premium domains. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:12:12Z"
+        }
+      ]
+    },
+    {
+      "short_id": 1366,
+      "title": "Show expiry date for taken domains",
+      "status": "pending",
+      "project": "domain-check",
+      "priority": "M",
+      "urgency": 3.9,
+      "tags": [
+        "output",
+        "role-dev",
+        "m3"
+      ],
+      "estimate": "PT30M",
+      "due": null,
+      "annotations": [
+        {
+          "id": "a-1366-0",
+          "body": "Show expiry date for taken domains. Inputs: spec examples in docs/spec.md and the rulings in memory. Output: see checks. Out of scope: anything not in the checks.",
+          "created": "2026-10-15T07:12:15Z"
+        }
+      ]
+    }
+  ]
+}

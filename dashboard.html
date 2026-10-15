@@ -1,0 +1,1674 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Swarm dashboard</title>
+<style>
+@font-face{font-family:'Schibsted Grotesk';font-weight:400;font-display:swap;src:url(fonts/schibsted-grotesk-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Schibsted Grotesk';font-weight:500;font-display:swap;src:url(fonts/schibsted-grotesk-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'Schibsted Grotesk';font-weight:600;font-display:swap;src:url(fonts/schibsted-grotesk-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Schibsted Grotesk';font-weight:700;font-display:swap;src:url(fonts/schibsted-grotesk-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-weight:400;font-display:swap;src:url(fonts/jetbrains-mono-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-weight:500;font-display:swap;src:url(fonts/jetbrains-mono-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-weight:600;font-display:swap;src:url(fonts/jetbrains-mono-latin-600-normal.woff2) format('woff2')}
+
+body{margin:0}
+.sw{
+  --bg:#0D0E11;--surface:#15171C;--surface-2:#1B1E24;--lane:#111317;--line:#252932;--line-strong:#363B47;
+  --ink:#E9ECF1;--muted:#A0A7B4;--faint:#848C9B;--accent:#9AA8FF;--accent-soft:rgba(154,168,255,.14);
+  --scrim:rgba(4,5,7,.55);--shadow:0 24px 80px rgba(0,0,0,.55);--card-shadow:0 1px 0 rgba(255,255,255,.03) inset;
+  --live:#5FD39A;--warn:#F0B35B;--danger:#FF7D6E;--quiet:#8A8F99;
+  --l-backlog:#8C95A6;--l-doing:#6EA8FF;--l-review:#B49CFF;--l-test:#F0B35B;--l-done:#5FD39A;
+  --ag-orc:#9AA8FF;--ag-orc-bg:rgba(154,168,255,.16);--ag-disc:#C79BFF;--ag-disc-bg:rgba(199,155,255,.14);--ag-des:#F28CB8;--ag-des-bg:rgba(242,140,184,.14);--ag-build:#4FD1C5;--ag-build-bg:rgba(79,209,197,.14);--ag-qual:#F0B35B;--ag-qual-bg:rgba(240,179,91,.15);--ag-ops:#7DB7FF;--ag-ops-bg:rgba(125,183,255,.14);--ag-docs:#B9CC6E;--ag-docs-bg:rgba(185,204,110,.14);
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:dark;
+}
+.sw[data-theme="light"]{
+  --bg:#F3F4F6;--surface:#FFFFFF;--surface-2:#F7F8FA;--lane:#EBEDF1;--line:#DEE1E7;--line-strong:#C6CBD5;
+  --ink:#14171C;--muted:#525A69;--faint:#646C7C;--accent:#3B4FD8;--accent-soft:rgba(59,79,216,.10);
+  --scrim:rgba(20,23,28,.28);--shadow:0 24px 80px rgba(20,23,28,.18);--card-shadow:0 1px 2px rgba(20,23,28,.06);
+  --live:#16834F;--warn:#A86400;--danger:#C2410C;--quiet:#7A808B;
+  --l-backlog:#677083;--l-doing:#2563EB;--l-review:#7C4DDB;--l-test:#A86400;--l-done:#16834F;
+  --ag-orc:#3B4FD8;--ag-orc-bg:rgba(59,79,216,.11);--ag-disc:#7A3FC8;--ag-disc-bg:rgba(122,63,200,.10);--ag-des:#B0306E;--ag-des-bg:rgba(176,48,110,.10);--ag-build:#0B7F75;--ag-build-bg:rgba(11,127,117,.11);--ag-qual:#A86400;--ag-qual-bg:rgba(168,100,0,.12);--ag-ops:#1F63C4;--ag-ops-bg:rgba(31,99,196,.10);--ag-docs:#5C7012;--ag-docs-bg:rgba(92,112,18,.11);
+  color-scheme:light;
+}
+.sw *{box-sizing:border-box}
+.sw button,.sw select{font:inherit;color:inherit}
+.sw :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.nw{white-space:nowrap;flex:0 0 auto}
+.ghost{background:transparent;border:1px solid transparent;cursor:pointer;transition:background .15s,border-color .15s}
+.ghost:hover{background:var(--surface-2)!important;border-color:var(--line)!important}
+.ghost[aria-pressed="true"]{background:var(--accent-soft)!important;border-color:var(--accent)!important}
+.av{cursor:pointer;border:2px solid transparent;background:none;padding:0;border-radius:11px;transition:border-color .15s,transform .15s}
+.av:hover{transform:translateY(-1px);border-color:var(--line-strong)!important}
+.av[aria-pressed="true"]{border-color:var(--accent)!important}
+.pill-btn{cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.pill-btn:hover{border-color:var(--line-strong)!important;color:var(--ink)!important}
+.pill-btn[aria-pressed="true"]{background:var(--accent-soft)!important;border-color:var(--accent)!important;color:var(--ink)!important}
+.sel{appearance:none;-webkit-appearance:none;cursor:pointer;height:38px;padding:0 34px 0 12px;border-radius:10px;border:1px solid var(--line);font-size:13px;color:var(--ink);background:var(--surface);transition:border-color .15s}
+.sel:hover{border-color:var(--line-strong)!important}
+.sel[data-on="true"]{border-color:var(--accent)!important;background-color:var(--accent-soft)!important}
+.chev{position:absolute;right:12px;top:50%;margin-top:-6px;pointer-events:none;color:var(--faint)}
+.card{cursor:pointer;transition:border-color .15s,transform .15s,background .15s}
+.card:hover{border-color:var(--line-strong)!important;transform:translateY(-1px)}
+.card[data-sel="true"]{border-color:var(--accent)!important;background:var(--surface-2)!important}
+.lnk{cursor:pointer;background:none;border:0;padding:2px 4px;border-radius:5px;font-family:var(--mono);color:var(--accent)}
+.lnk:hover{background:var(--accent-soft)!important}
+.tab{cursor:pointer;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);white-space:nowrap}
+.tab:hover{color:var(--ink)!important}
+.tab[aria-selected="true"]{color:var(--ink)!important;border-bottom-color:var(--accent)!important}
+.search{transition:border-color .15s,box-shadow .15s}
+.search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.search input{all:unset;flex:1;min-width:0;font-size:14px;color:var(--ink)}
+.search input::placeholder{color:var(--faint)}
+.badge{white-space:nowrap;flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:500;padding:2px 8px;border-radius:99px}
+.pulse{animation:sw-pulse 1.8s ease-out infinite}
+.drawer{animation:sw-in .22s cubic-bezier(.2,.8,.2,1)}
+.scrim{animation:sw-fade .2s ease-out}
+.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.scroll::-webkit-scrollbar{width:8px;height:8px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
+button.thumb{cursor:pointer;display:flex;flex-direction:column;text-align:left;padding:0;border:1px solid var(--line);background:var(--surface-2);border-radius:9px;overflow:hidden;transition:border-color .15s,transform .15s}
+button.thumb:hover{border-color:var(--accent);transform:translateY(-1px)}
+button.thumb[aria-current="true"]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.lb-btn{cursor:pointer;display:grid;place-items:center;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#E9ECF1;transition:background .15s}
+.lb-btn:hover{background:rgba(255,255,255,.14)}
+details>summary{cursor:pointer;color:var(--faint);font-family:var(--mono);font-size:11.5px;list-style:none}
+details>summary::-webkit-details-marker{display:none}
+details>summary:hover{color:var(--accent)}
+@keyframes sw-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--live) 55%,transparent)}100%{box-shadow:0 0 0 7px transparent}}
+@keyframes sw-in{from{transform:translateX(28px);opacity:0}}
+@keyframes sw-fade{from{opacity:0}}
+.pulse{animation-delay:var(--pd,0ms)}
+.still{animation:none}
+.img-missing{display:flex!important;flex-direction:column;justify-content:center;gap:4px;padding:8px 10px;background:var(--surface-2);color:var(--muted);font-size:12px;overflow:hidden;text-align:left}
+.img-missing span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.img-missing .img-path{font-family:var(--mono);font-size:11px;color:var(--faint)}
+/* Overlays cover the viewport, also when the phone layout lets the page scroll. */
+.sw aside[role=dialog],.sw .scrim{position:fixed!important}
+/* Phone: the header rows wrap tall, so the page scrolls vertically and the board keeps a usable height of its own. */
+@media (max-width:767px){.sw{height:auto!important;min-height:100vh;overflow:visible!important}.sw>main{flex:0 0 auto!important;height:85vh;padding-top:12px!important}}
+@media (prefers-reduced-motion:reduce){.pulse,.drawer,.scrim{animation:none}.card:hover,.av:hover,button.thumb:hover{transform:none}}
+</style>
+</head>
+<body>
+<template id="tpl">
+
+<div class="sw" data-theme="{{theme}}" style="position: relative; height: 100vh; min-height: 560px; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--ink); font-family: 'Schibsted Grotesk', ui-sans-serif, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+
+  <!-- ===== Header ===== -->
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--surface)">
+    <div style="display: flex; align-items: center; gap: 12px">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="0.5" y="0.5" width="27" height="27" rx="7" stroke="var(--line-strong)"></rect>
+        <path d="M14 8 L8.5 18 M14 8 L19.5 18 M8.5 18 H19.5" stroke="var(--faint)" stroke-width="1.2"></path>
+        <circle cx="14" cy="8" r="2.6" fill="var(--accent)"></circle>
+        <circle cx="8.5" cy="18.5" r="2.2" fill="var(--ag-dev)"></circle>
+        <circle cx="19.5" cy="18.5" r="2.2" fill="var(--ag-qa)"></circle>
+      </svg>
+      <div style="display: flex; align-items: baseline; gap: 10px">
+        <h1 style="margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em">Swarm</h1>
+        <span style="font-family: var(--mono); font-size: 13px; color: var(--muted)">{{project.name}}</span>
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted)">
+      <span class="nw" style="display: inline-flex; align-items: center; gap: 8px">
+        <span class="{{liveCls}}" style="width: 8px; height: 8px; border-radius: 50%; background: {{liveColor}}"></span>
+        <span style="color: var(--ink); font-weight: 500">{{liveLabel}}</span>
+        <span style="font-family: var(--mono)">last event {{lastEventTime}}</span>
+      </span>
+      <span style="width: 1px; height: 14px; background: var(--line)"></span>
+      <span class="nw" style="font-family: var(--mono)">{{eventTotal}} events</span>
+    </div>
+
+    <div style="flex: 1 1 220px; display: flex; align-items: center; gap: 12px; min-width: 180px; max-width: 420px; margin-left: auto">
+      <div role="img" aria-label="{{progressLabel}}" style="flex: 1; display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--lane); gap: 2px">
+        <template data-k="for" list="{{segs}}" as="seg" hint-placeholder-count="5">
+          <span title="{{seg.title}}" style="width: {{seg.pct}}%; background: var(--l-{{seg.key}})"></span>
+        </template>
+      </div>
+      <span class="nw" style="font-size: 13px; color: var(--muted)"><strong style="color: var(--ink); font-weight: 600">{{doneCount}}</strong> of {{totalCount}} done</span>
+    </div>
+
+    <button class="ghost" onClick="{{openDecisions}}" style="height: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 9px; border-color: var(--line); font-size: 13px; font-weight: 500; white-space: nowrap">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v6a6 6 0 0 0 6 6h6"></path><path d="m15 12 3 3-3 3"></path><circle cx="6" cy="19" r="2"></circle></svg>
+      Decisions <span style="font-family: var(--mono); color: var(--faint)">{{decisionTotal}}</span>
+    </button>
+
+    <button class="ghost" onClick="{{toggleTheme}}" aria-label="{{themeLabel}}" title="{{themeLabel}}" style="width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; color: var(--muted)">
+      <template data-k="if" value="{{isDark}}" hint-placeholder-val="{{ true }}">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+      </template>
+      <template data-k="if" value="{{isLight}}" hint-placeholder-val="{{ false }}">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>
+      </template>
+    </button>
+  </header>
+
+  <!-- ===== Project bar: goal + phase stepper ===== -->
+  <section aria-label="Project" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding: 10px 24px; border-bottom: 1px solid var(--line)">
+    <p style="margin: 0; flex: 1 1 360px; min-width: 0; font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis" title="{{project.goal}}"><span style="font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); margin-right: 10px">Goal</span>{{project.goal}}</p>
+    <ol aria-label="Project phase" style="margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px">
+      <template data-k="for" list="{{phases}}" as="ph" hint-placeholder-count="5">
+        <li style="display: flex; align-items: center; gap: 4px">
+          <span aria-current="{{ph.current}}" title="{{ph.title}}" class="nw" style="display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 99px; font-size: 12px; font-weight: 500; border: 1px solid {{ph.border}}; background: {{ph.bg}}; color: {{ph.color}}">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: {{ph.dot}}"></span>{{ph.label}}
+          </span>
+          <template data-k="if" value="{{ph.notLast}}" hint-placeholder-val="{{ true }}">
+            <span aria-hidden="true" style="width: 10px; height: 1px; background: var(--line-strong)"></span>
+          </template>
+        </li>
+      </template>
+    </ol>
+  </section>
+
+  <!-- ===== Notice: no log to read ===== -->
+  <template data-k="if" value="{{hasNotice}}">
+    <section aria-label="Notice" style="padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 13.5px; color: var(--muted)">{{notice}}</section>
+  </template>
+
+  <!-- ===== Project closed banner ===== -->
+  <template data-k="if" value="{{project.isClosed}}" hint-placeholder-val="{{ false }}">
+    <section aria-label="Project closed" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--l-done) 9%, var(--bg))">
+      <span class="badge" style="color: var(--l-done); background: color-mix(in srgb, var(--l-done) 15%, transparent); font-weight: 600">Closed {{project.closedTime}}</span>
+      <span style="font-size: 13.5px; font-weight: 500">{{project.closedSummary}}</span>
+      <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted)">
+        <template data-k="if" value="{{project.hasCut}}"><span style="font-family: var(--mono); color: var(--faint)">cut</span></template>
+        <template data-k="for" list="{{project.cut}}" as="c" hint-placeholder-count="3"><span class="nw" style="padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line)">{{c}}</span></template>
+        <template data-k="if" value="{{project.hasRisks}}"><span style="font-family: var(--mono); color: var(--faint); margin-left: 6px">risks</span></template>
+        <template data-k="for" list="{{project.risks}}" as="r" hint-placeholder-count="3"><span class="nw" style="padding: 1px 8px; border-radius: 6px; color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent)">{{r}}</span></template>
+      </span>
+    </section>
+  </template>
+
+  <!-- ===== Needs you: open escalation ===== -->
+  <template data-k="if" value="{{hasEsc}}" hint-placeholder-val="{{ false }}">
+    <section role="alert" aria-label="ORC-01 needs you" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 24px; border-bottom: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); background: color-mix(in srgb, var(--danger) 9%, var(--bg))">
+      <span class="badge" style="color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent); font-weight: 600"><span class="pulse" style="width: 6px; height: 6px; border-radius: 50%; background: var(--danger)"></span>ORC-01 needs you · {{esc.time}}</span>
+      <span style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <strong style="font-size: 14px; font-weight: 600">{{esc.summary}}</strong>
+        <span style="font-size: 12.5px; color: var(--muted)">{{esc.question}} <span style="color: var(--ink)">Recommendation: {{esc.recommendation}}</span></span>
+      </span>
+      <span style="display: flex; flex-wrap: wrap; gap: 6px">
+        <template data-k="for" list="{{esc.options}}" as="o" hint-placeholder-count="3"><span class="nw" style="font-size: 12px; padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line-strong); color: var(--muted)">{{o}}</span></template>
+      </span>
+      <template data-k="if" value="{{esc.hasTask}}" hint-placeholder-val="{{ true }}">
+        <button class="lnk" onClick="{{esc.openTask}}" style="font-size: 12.5px; font-weight: 600; min-height: 32px">#{{esc.task}}</button>
+      </template>
+      <template data-k="if" value="{{esc.hasMore}}" hint-placeholder-val="{{ false }}"><span class="nw" style="font-family: var(--mono); font-size: 12px; color: var(--faint)">{{esc.more}}</span></template>
+      <span class="nw" style="font-size: 12px; color: var(--faint)">Reply to ORC-01 in its session</span>
+      <button class="ghost" onClick="{{hideEsc}}" aria-label="Hide this notice until the next escalation" style="width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+      </button>
+    </section>
+  </template>
+
+  <!-- ===== Team rail ===== -->
+  <section aria-label="Team" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line)">
+    <div style="flex: 0 0 auto; display: flex; flex-direction: column; min-width: 128px">
+      <span style="font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint)">Team</span>
+      <span class="nw" style="font-size: 13px; color: var(--muted)"><strong style="color: var(--ink); font-weight: 600">{{activeAgents}}</strong> {{agentWord}} · <span style="color: var(--live)">{{busyAgents}} busy</span></span>
+    </div>
+    <div class="scroll" style="flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 3px 3px 5px">
+      <template data-k="for" list="{{rail}}" as="ag" hint-placeholder-count="11">
+        <button class="av" aria-pressed="{{ag.pressed}}" onClick="{{ag.pick}}" aria-label="{{ag.label}}" title="{{ag.label}}" style="flex: 0 0 auto; position: relative">
+          <span style="width: 38px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: -0.02em; background: var(--ag-{{ag.key}}-bg); color: var(--ag-{{ag.key}})">{{ag.mono}}</span>
+          <span class="{{ag.dotCls}}" style="position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--bg); background: {{ag.dot}}"></span>
+        </button>
+      </template>
+      <template data-k="if" value="{{hasOverflow}}" hint-placeholder-val="{{ true }}">
+        <button class="ghost" onClick="{{openRoster}}" aria-label="Show {{overflowCount}} more agents" style="flex: 0 0 auto; height: 38px; min-width: 38px; padding: 0 10px; border-radius: 10px; border-color: var(--line); font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--muted)">+{{overflowCount}}</button>
+      </template>
+    </div>
+    <button class="ghost" onClick="{{openRoster}}" style="flex: 0 0 auto; height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: 10px; border-color: var(--line); font-size: 13px; font-weight: 500; white-space: nowrap">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c.8-3.4 3.4-5.5 6.5-5.5s5.7 2.1 6.5 5.5M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.8c1.6.8 2.6 2.6 3 5.2"></path></svg>
+      Team roster
+    </button>
+  </section>
+
+  <!-- ===== Toolbar ===== -->
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 24px">
+    <label for="sw-search" class="sr">Search tasks</label>
+    <div class="search" style="flex: 0 1 300px; min-width: 220px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+      <input id="sw-search" type="search" placeholder="{{searchPlaceholder}}" value="{{query}}" onChange="{{onSearch}}">
+    </div>
+
+    <label for="sw-ms" class="sr">Milestone</label>
+    <span style="position: relative; display: inline-flex">
+      <select id="sw-ms" class="sel" data-on="{{milestoneOn}}" value="{{milestone}}" onChange="{{onMilestone}}">
+        <option value="">All milestones</option>
+        <template data-k="for" list="{{milestoneOptions}}" as="mo" hint-placeholder-count="3"><option value="{{mo.value}}">{{mo.label}}</option></template>
+      </select>
+      <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+    </span>
+
+    <template data-k="if" value="{{hasTasqx}}" hint-placeholder-val="{{ true }}">
+      <label for="sw-tag" class="sr">Tag</label>
+      <span style="position: relative; display: inline-flex">
+        <select id="sw-tag" class="sel" data-on="{{tagOn}}" value="{{tag}}" onChange="{{onTag}}">
+          <option value="">All tags</option>
+          <template data-k="for" list="{{tagOptions}}" as="tg"><option value="{{tg}}">{{tg}}</option></template>
+        </select>
+        <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+      </span>
+      <label for="sw-prio" class="sr">Priority</label>
+      <span style="position: relative; display: inline-flex">
+        <select id="sw-prio" class="sel" data-on="{{prioOn}}" value="{{prio}}" onChange="{{onPrio}}">
+          <option value="">Any priority</option>
+          <option value="H">H · high</option>
+          <option value="M">M · medium</option>
+          <option value="L">L · low</option>
+        </select>
+        <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+      </span>
+    </template>
+
+    <button class="pill-btn" aria-pressed="{{attentionOnly}}" onClick="{{toggleAttention}}" style="height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 13px; white-space: nowrap">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 20h19z"></path><path d="M12 10v4M12 17.2v.1"></path></svg>
+      Needs attention <span style="font-family: var(--mono); font-size: 12px; color: var(--danger)">{{attentionCount}}</span>
+    </button>
+
+    <button class="pill-btn" aria-pressed="{{blockedOnly}}" onClick="{{toggleBlocked}}" style="height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 13px; white-space: nowrap">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M6 18 18 6"></path></svg>
+      Waiting on deps <span style="font-family: var(--mono); font-size: 12px; color: var(--faint)">{{blockedCount}}</span>
+    </button>
+
+    <button class="pill-btn" aria-pressed="{{hideDone}}" onClick="{{toggleDone}}" style="height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 13px; white-space: nowrap">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a12.6 12.6 0 0 1-2.8 3.9M6.1 6.1C3.9 7.5 2.5 9.7 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 5.9-2.1"></path></svg>
+      Hide done
+    </button>
+
+    <template data-k="if" value="{{hasAgentFilter}}" hint-placeholder-val="{{ false }}">
+      <button class="pill-btn" aria-pressed="true" onClick="{{clearAgent}}" aria-label="Remove agent filter {{agentFilter}}" style="height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent-soft); font-size: 13px; white-space: nowrap">
+        <span style="color: var(--muted)">Agent</span>
+        <span style="font-family: var(--mono); font-weight: 600">{{agentFilter}}</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+      </button>
+    </template>
+
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted)">
+      <span class="nw">Showing <strong style="color: var(--ink); font-weight: 600">{{shownCount}}</strong> of {{totalCount}} tasks</span>
+      <template data-k="if" value="{{anyFilter}}" hint-placeholder-val="{{ false }}">
+        <button class="ghost" onClick="{{clearAll}}" style="height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--accent); white-space: nowrap">Clear filters</button>
+      </template>
+    </div>
+  </div>
+
+  <!-- ===== Board ===== -->
+  <main class="scroll" style="flex: 1; min-height: 0; display: flex; gap: 12px; padding: 0 24px 24px; overflow-x: auto">
+    <template data-k="for" list="{{lanes}}" as="lane" hint-placeholder-count="5">
+
+      <template data-k="if" value="{{lane.collapsed}}" hint-placeholder-val="{{ false }}">
+        <button class="ghost" onClick="{{lane.toggle}}" aria-label="Expand {{lane.label}} lane, {{lane.count}} tasks" style="flex: 0 0 52px; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 0; border-radius: 14px; border: 1px solid var(--line); background: var(--lane)">
+          <span style="width: 8px; height: 8px; border-radius: 50%; background: var(--l-{{lane.key}})"></span>
+          <span style="font-family: var(--mono); font-size: 12px; color: var(--muted)">{{lane.count}}</span>
+          <span style="writing-mode: vertical-rl; font-size: 13px; font-weight: 600; letter-spacing: 0.02em">{{lane.label}}</span>
+        </button>
+      </template>
+
+      <template data-k="if" value="{{lane.open}}" hint-placeholder-val="{{ true }}">
+        <section aria-label="{{lane.label}}" style="flex: 1 1 0; min-width: 268px; display: flex; flex-direction: column; border-radius: 14px; border: 1px solid var(--line); background: var(--lane)">
+          <div style="display: flex; align-items: center; gap: 10px; padding: 12px 10px 4px 16px">
+            <span style="width: 8px; height: 8px; border-radius: 50%; background: var(--l-{{lane.key}})"></span>
+            <h2 style="margin: 0; font-size: 14px; font-weight: 600">{{lane.label}}</h2>
+            <span style="font-family: var(--mono); font-size: 12px; color: var(--muted); padding: 1px 8px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line)">{{lane.count}}</span>
+            <button class="ghost" onClick="{{lane.toggle}}" aria-label="Collapse {{lane.label}} lane" title="Collapse lane" style="margin-left: auto; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--faint)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"></path></svg>
+            </button>
+          </div>
+          <span style="padding: 0 16px 10px; font-family: var(--mono); font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{lane.source}}</span>
+          <div style="height: 2px; margin: 0 16px; border-radius: 2px; background: var(--l-{{lane.key}}); opacity: 0.55"></div>
+
+          <div class="scroll" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 10px 12px">
+            <template data-k="for" list="{{lane.tasks}}" as="task" hint-placeholder-count="3">
+              <button class="card" data-sel="{{task.sel}}" onClick="{{task.open}}" aria-label="Open task #{{task.id}}: {{task.title}}" style="width: 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 11px; border: 1px solid {{task.border}}; background: var(--surface); box-shadow: var(--card-shadow); text-align: left">
+                <span style="display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0">
+                  <span class="nw" style="font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--muted)">#{{task.id}}</span>
+                  <template data-k="if" value="{{task.hasUrg}}" hint-placeholder-val="{{ false }}">
+                    <span class="nw" title="Urgency {{task.urgency}} (tasqx)" style="display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px">
+                      <span style="font-weight: 700; color: {{task.prioColor}}">{{task.priority}}</span>
+                      <span style="width: 22px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; display: flex"><span style="width: {{task.urgPct}}%; background: {{task.urgColor}}"></span></span>
+                      <span style="color: {{task.urgColor}}">{{task.urgency}}</span>
+                    </span>
+                  </template>
+                  <template data-k="if" value="{{task.hasState}}" hint-placeholder-val="{{ false }}">
+                    <span class="badge {{task.stateCls}}" title="{{task.stateTitle}}" style="margin-left: auto; color: {{task.stateColor}}; background: color-mix(in srgb, {{task.stateColor}} 13%, transparent)">
+                      <span class="{{task.stateDotCls}}" style="width: 6px; height: 6px; border-radius: 50%; background: {{task.stateColor}}"></span>{{task.stateLabel}}
+                    </span>
+                  </template>
+                </span>
+                <span class="clamp" style="font-size: 14px; font-weight: 500; line-height: 1.4; text-wrap: pretty">{{task.title}}</span>
+                <template data-k="if" value="{{task.hasShot}}" hint-placeholder-val="{{ false }}">
+                  <span title="Latest screenshot: {{task.shotCaption}}" style="display: block; width: 100%; height: 72px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--bg)">
+                    <img src="{{task.shot}}" data-caption="{{task.shotCaption}}" data-path="{{task.shotPath}}" alt="" loading="lazy" style="display: block; width: 100%; height: 100%; object-fit: cover; object-position: left top">
+                  </span>
+                </template>
+                <template data-k="if" value="{{task.hasMeta}}" hint-placeholder-val="{{ false }}">
+                  <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--muted)">
+                    <template data-k="if" value="{{task.hasMilestone}}" hint-placeholder-val="{{ true }}">
+                      <span class="nw" style="font-family: var(--mono); font-size: 11.5px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line-strong)">{{task.milestone}}</span>
+                    </template>
+                    <span class="nw" style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{task.roleText}}</span>
+                    <template data-k="for" list="{{task.tags}}" as="tg" hint-placeholder-count="1">
+                      <span class="nw" style="font-family: var(--mono); color: var(--accent)">{{tg}}</span>
+                    </template>
+                    <template data-k="if" value="{{task.isWaiting}}" hint-placeholder-val="{{ false }}">
+                      <span style="font-family: var(--mono); color: var(--danger)">⊘ waits on {{task.waitingText}}</span>
+                    </template>
+                    <template data-k="if" value="{{task.hasBlocks}}" hint-placeholder-val="{{ false }}">
+                      <span style="font-family: var(--mono)">blocks {{task.blocksText}}</span>
+                    </template>
+                  </span>
+                </template>
+                <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: 100%">
+                  <span style="display: flex">
+                    <template data-k="for" list="{{task.people}}" as="p" hint-placeholder-count="1">
+                      <span title="{{p.full}} · {{p.as}}" style="min-width: 28px; height: 24px; padding: 0 3px; margin-right: -4px; border-radius: 7px; display: grid; place-items: center; font-family: var(--mono); font-size: 9.5px; font-weight: 600; background: var(--ag-{{p.key}}-bg); color: var(--ag-{{p.key}}); border: 2px solid var(--surface)">{{p.mono}}</span>
+                    </template>
+                  </span>
+                  <template data-k="if" value="{{task.unassigned}}" hint-placeholder-val="{{ false }}">
+                    <span class="nw" style="font-size: 12px; color: var(--faint)">Unassigned</span>
+                  </template>
+                  <span class="nw" title="Checks passed" style="display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; color: {{task.checksColor}}">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"></rect><path d="m8 12 3 3 5-6"></path></svg>{{task.checksText}}
+                  </span>
+                  <template data-k="if" value="{{task.hasShot}}" hint-placeholder-val="{{ false }}">
+                    <span class="nw" title="{{task.shotCount}} screenshots" style="display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; color: var(--muted)">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"></rect><circle cx="9" cy="10" r="1.8"></circle><path d="m21 16-5-5-9 9"></path></svg>{{task.shotCount}}
+                    </span>
+                  </template>
+                  <template data-k="if" value="{{task.hasDecisions}}" hint-placeholder-val="{{ false }}">
+                    <span class="nw" title="Decisions" style="display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; color: var(--muted)">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v6a6 6 0 0 0 6 6h6"></path><path d="m15 12 3 3-3 3"></path></svg>{{task.decisionCount}}
+                    </span>
+                  </template>
+                  <template data-k="if" value="{{task.hasCommit}}" hint-placeholder-val="{{ false }}">
+                    <span class="nw" style="display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; color: var(--muted)">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3.5"></circle><path d="M3 12h5.5M15.5 12H21"></path></svg>{{task.commit}}
+                    </span>
+                  </template>
+                  <span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{task.updated}}</span>
+                </span>
+              </button>
+            </template>
+
+            <template data-k="if" value="{{lane.empty}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 28px 12px; border-radius: 11px; border: 1px dashed var(--line-strong); text-align: center">
+                <span style="font-size: 13px; font-weight: 500; color: var(--muted)">{{lane.emptyTitle}}</span>
+                <span style="font-size: 12.5px; color: var(--faint); max-width: 220px">{{lane.emptyHint}}</span>
+              </div>
+            </template>
+          </div>
+        </section>
+      </template>
+
+    </template>
+  </main>
+
+  <!-- ===== Decisions drawer ===== -->
+  <template data-k="if" value="{{decisionsOpen}}" hint-placeholder-val="{{ false }}">
+    <button class="scrim" onClick="{{closeDrawers}}" aria-label="Close decisions" tabindex="-1" style="position: absolute; inset: 0; border: 0; background: var(--scrim); cursor: default"></button>
+    <aside class="drawer scroll" role="dialog" aria-label="Decisions" style="position: absolute; top: 0; right: 0; bottom: 0; width: min(560px, 100%); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow); overflow-y: auto">
+      <div style="position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 24px 16px; background: var(--surface); border-bottom: 1px solid var(--line)">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <h2 style="margin: 0; font-size: 19px; font-weight: 600">Decisions</h2>
+          <span class="nw" style="font-size: 13px; color: var(--muted)">{{decisionTotal}} logged · newest first</span>
+          <button class="ghost" onClick="{{closeDrawers}}" aria-label="Close decisions" style="margin-left: auto; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; color: var(--muted)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+          </button>
+        </div>
+        <div role="tablist" aria-label="Decision scope" style="display: flex; gap: 6px; flex-wrap: wrap">
+          <template data-k="for" list="{{decisionScopes}}" as="sc" hint-placeholder-count="3">
+            <button class="ghost" role="tab" aria-pressed="{{sc.on}}" aria-selected="{{sc.on}}" onClick="{{sc.pick}}" style="height: 32px; padding: 0 12px; border-radius: 99px; border-color: var(--line); font-size: 12.5px; white-space: nowrap">{{sc.label}} <span style="font-family: var(--mono); color: var(--faint)">{{sc.n}}</span></button>
+          </template>
+        </div>
+      </div>
+      <ol style="margin: 0; padding: 16px 24px 32px; list-style: none; display: flex; flex-direction: column; gap: 12px">
+        <template data-k="for" list="{{decisionList}}" as="d" hint-placeholder-count="4">
+          <li style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2)">
+            <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px">
+              <span style="min-width: 28px; height: 22px; padding: 0 3px; border-radius: 6px; display: grid; place-items: center; font-family: var(--mono); font-size: 9px; font-weight: 600; background: var(--ag-{{d.key}}-bg); color: var(--ag-{{d.key}})">{{d.mono}}</span>
+              <span class="nw" style="font-family: var(--mono); font-size: 12.5px; font-weight: 600">{{d.actor}}</span>
+              <template data-k="if" value="{{d.hasTask}}" hint-placeholder-val="{{ true }}">
+                <button class="lnk" onClick="{{d.openTask}}" style="font-size: 12.5px; font-weight: 600">#{{d.task}}</button>
+              </template>
+              <template data-k="if" value="{{d.isProject}}" hint-placeholder-val="{{ false }}">
+                <span class="badge" style="color: var(--accent); background: var(--accent-soft)">project</span>
+              </template>
+              <span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--faint)">{{d.time}}</span>
+            </span>
+            <span style="font-size: 14px; font-weight: 500; line-height: 1.45">{{d.summary}}</span>
+            <template data-k="if" value="{{d.hasWhy}}" hint-placeholder-val="{{ true }}">
+              <span style="font-size: 13px; color: var(--muted); line-height: 1.5"><span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">why </span>{{d.why}}</span>
+            </template>
+            <template data-k="if" value="{{d.hasOptions}}" hint-placeholder-val="{{ false }}">
+              <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px">
+                <span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">options</span>
+                <template data-k="for" list="{{d.options}}" as="o" hint-placeholder-count="2"><span class="nw" style="padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted)">{{o}}</span></template>
+              </span>
+            </template>
+            <template data-k="if" value="{{d.hasAdvisors}}" hint-placeholder-val="{{ false }}">
+              <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px">
+                <span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">advised by</span>
+                <template data-k="for" list="{{d.advisors}}" as="a" hint-placeholder-count="1"><span class="nw" style="font-family: var(--mono); padding: 1px 7px; border-radius: 6px; background: var(--ag-{{a.key}}-bg); color: var(--ag-{{a.key}})">{{a.id}}</span></template>
+              </span>
+            </template>
+            <template data-k="if" value="{{d.hasAdvice}}" hint-placeholder-val="{{ false }}">
+              <details>
+                <summary>advice ▸</summary>
+                <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px">
+                  <template data-k="for" list="{{d.advice}}" as="ad" hint-placeholder-count="1">
+                    <div style="display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-left: 2px solid var(--ag-{{ad.key}}); background: var(--surface); border-radius: 0 8px 8px 0">
+                      <span style="display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11.5px"><span style="font-weight: 600; color: var(--ag-{{ad.key}})">{{ad.who}}</span><span style="margin-left: auto; color: var(--faint)">{{ad.time}}</span></span>
+                      <template data-k="if" value="{{ad.hasQ}}" hint-placeholder-val="{{ true }}"><span style="font-size: 12px; color: var(--faint); font-style: italic">Q: {{ad.q}}</span></template>
+                      <span style="font-size: 12.5px; line-height: 1.55; color: var(--muted)">{{ad.a}}</span>
+                    </div>
+                  </template>
+                </div>
+              </details>
+            </template>
+            <template data-k="if" value="{{d.hasResolves}}" hint-placeholder-val="{{ false }}">
+              <span class="nw" style="font-family: var(--mono); font-size: 11.5px; color: var(--l-done)">✓ {{d.resolvesText}}</span>
+            </template>
+          </li>
+        </template>
+      </ol>
+    </aside>
+  </template>
+
+  <!-- ===== Team roster drawer ===== -->
+  <template data-k="if" value="{{rosterOpen}}" hint-placeholder-val="{{ false }}">
+    <button class="scrim" onClick="{{closeDrawers}}" aria-label="Close team roster" tabindex="-1" style="position: absolute; inset: 0; border: 0; background: var(--scrim); cursor: default"></button>
+    <aside class="drawer scroll" role="dialog" aria-label="Team roster" style="position: absolute; top: 0; right: 0; bottom: 0; width: min(520px, 100%); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow); overflow-y: auto">
+      <div style="position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 24px 16px; background: var(--surface); border-bottom: 1px solid var(--line)">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <h2 style="margin: 0; font-size: 19px; font-weight: 600">Team</h2>
+          <span class="nw" style="font-size: 13px; color: var(--muted)">{{activeAgents}} active · {{hireTotal}} hires by ORC-01</span>
+          <button class="ghost" onClick="{{closeDrawers}}" aria-label="Close team roster" style="margin-left: auto; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; color: var(--muted)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+          </button>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <template data-k="for" list="{{statusStats}}" as="st" hint-placeholder-count="5">
+            <span class="nw" style="display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); font-size: 12.5px; color: var(--muted)">
+              <span style="width: 7px; height: 7px; border-radius: 50%; background: {{st.color}}"></span>{{st.label}} <strong style="font-family: var(--mono); color: var(--ink); font-weight: 600">{{st.n}}</strong>
+            </span>
+          </template>
+        </div>
+        <label for="sw-roster-q" class="sr">Search agents</label>
+        <div class="search" style="display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input id="sw-roster-q" type="search" placeholder="Search agents, roles or #task" value="{{rosterQuery}}" onChange="{{onRosterQuery}}">
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 22px; padding: 18px 16px 32px">
+        <template data-k="for" list="{{rosterGroups}}" as="g" hint-placeholder-count="4">
+          <section style="display: flex; flex-direction: column; gap: 4px">
+            <h3 style="margin: 0 8px 6px; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted)">
+              <span style="width: 8px; height: 8px; border-radius: 3px; background: {{g.color}}"></span>{{g.label}}
+              <span style="font-family: var(--mono); font-weight: 500; color: var(--faint)">{{g.summary}}</span>
+            </h3>
+            <template data-k="for" list="{{g.agents}}" as="a" hint-placeholder-count="3">
+              <div style="display: flex; align-items: center; gap: 8px; opacity: {{a.opacity}}">
+                <button class="ghost" aria-pressed="{{a.pressed}}" onClick="{{a.pick}}" title="Show only {{a.id}}'s tasks on the board" style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 10px; text-align: left; min-height: 52px">
+                  <span style="position: relative; flex: 0 0 auto; width: 40px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-family: var(--mono); font-size: 10.5px; font-weight: 600; background: var(--ag-{{a.key}}-bg); color: var(--ag-{{a.key}})">
+                    {{a.mono}}
+                    <span class="{{a.dotCls}}" style="position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--surface); background: {{a.dot}}"></span>
+                  </span>
+                  <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px">
+                    <span style="display: flex; align-items: baseline; gap: 8px; min-width: 0">
+                      <span class="nw" style="font-family: var(--mono); font-size: 13px; font-weight: 600">{{a.id}}</span>
+                      <span class="nw" style="font-size: 12px; color: {{a.dot}}; font-weight: 500">{{a.statusLabel}}</span>
+                      <span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{a.hiredText}}</span>
+                    </span>
+                    <span style="font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{a.doing}}</span>
+                    <span style="display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--faint); min-width: 0">
+                      <span class="nw">{{a.role}}</span>
+                      <template data-k="if" value="{{a.hasTier}}" hint-placeholder-val="{{ true }}"><span class="nw" style="font-family: var(--mono); padding: 0 6px; border-radius: 5px; border: 1px solid var(--line)">{{a.tier}}</span></template>
+                      <template data-k="if" value="{{a.escalatedTier}}" hint-placeholder-val="{{ false }}"><span title="{{a.tierWhy}}" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--warn)">↑ {{a.tierWhy}}</span></template>
+                    </span>
+                  </span>
+                </button>
+                <template data-k="if" value="{{a.hasTask}}" hint-placeholder-val="{{ true }}">
+                  <button class="lnk" onClick="{{a.openTask}}" aria-label="Open task #{{a.task}}" style="flex: 0 0 auto; min-height: 36px; padding: 0 8px; font-size: 12.5px; font-weight: 600">#{{a.task}}</button>
+                </template>
+              </div>
+            </template>
+          </section>
+        </template>
+        <template data-k="if" value="{{rosterEmpty}}" hint-placeholder-val="{{ false }}">
+          <p style="margin: 8px; font-size: 13px; color: var(--faint)">No agents match that search.</p>
+        </template>
+      </div>
+    </aside>
+  </template>
+
+  <!-- ===== Task detail drawer ===== -->
+  <template data-k="if" value="{{hasSel}}" hint-placeholder-val="{{ false }}">
+    <button class="scrim" onClick="{{closeSel}}" aria-label="Close task details" tabindex="-1" style="position: absolute; inset: 0; border: 0; background: var(--scrim); cursor: default"></button>
+    <aside class="drawer scroll" role="dialog" aria-label="Task #{{sel.id}}" style="position: absolute; top: 0; right: 0; bottom: 0; width: min(640px, 100%); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); box-shadow: var(--shadow); overflow-y: auto">
+
+      <div style="position: sticky; top: 0; z-index: 1; display: flex; flex-direction: column; gap: 14px; padding: 18px 24px 0; background: var(--surface); border-bottom: 1px solid var(--line)">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <span class="nw" style="font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--muted)">#{{sel.id}}</span>
+          <span class="badge" style="font-size: 12px; font-weight: 600; color: var(--l-{{sel.lane}}); background: color-mix(in srgb, var(--l-{{sel.lane}}) 14%, transparent)">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: var(--l-{{sel.lane}})"></span>{{sel.laneLabel}}
+          </span>
+          <template data-k="if" value="{{sel.hasState}}" hint-placeholder-val="{{ false }}">
+            <span class="badge" style="color: {{sel.stateColor}}; background: color-mix(in srgb, {{sel.stateColor}} 13%, transparent)">{{sel.stateLabel}}</span>
+          </template>
+          <button class="ghost" onClick="{{closeSel}}" aria-label="Close task details" style="margin-left: auto; width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; color: var(--muted)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+          </button>
+        </div>
+        <h2 style="margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; text-wrap: pretty">{{sel.title}}</h2>
+        <div role="tablist" aria-label="Task sections" class="scroll" style="display: flex; gap: 22px; overflow-x: auto">
+          <button class="tab" role="tab" aria-selected="{{tabOverview}}" onClick="{{showOverview}}" style="padding: 8px 0 10px; font-size: 13.5px; font-weight: 600">Overview</button>
+          <button class="tab" role="tab" aria-selected="{{tabDecisions}}" onClick="{{showDecisions}}" style="padding: 8px 0 10px; font-size: 13.5px; font-weight: 600">Decisions <span style="font-family: var(--mono); font-weight: 500; color: var(--faint)">{{sel.decisionCount}}</span></button>
+          <template data-k="if" value="{{sel.hasTasqx}}" hint-placeholder-val="{{ true }}">
+            <button class="tab" role="tab" aria-selected="{{tabNotes}}" onClick="{{showNotes}}" style="padding: 8px 0 10px; font-size: 13.5px; font-weight: 600">Annotations <span style="font-family: var(--mono); font-weight: 500; color: var(--faint)">{{sel.noteCount}}</span></button>
+          </template>
+          <button class="tab" role="tab" aria-selected="{{tabActivity}}" onClick="{{showActivity}}" style="padding: 8px 0 10px; font-size: 13.5px; font-weight: 600">Activity <span style="font-family: var(--mono); font-weight: 500; color: var(--faint)">{{sel.eventCount}}</span></button>
+        </div>
+      </div>
+
+      <!-- Overview -->
+      <template data-k="if" value="{{tabOverview}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 26px; padding: 22px 24px 32px">
+
+          <template data-k="if" value="{{sel.hasEsc}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="Waiting on you" style="display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 8%, var(--surface))">
+              <span style="display: flex; align-items: center; gap: 8px"><strong style="font-size: 13.5px; color: var(--danger)">Waiting on you — escalated by ORC-01</strong><span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--faint)">{{sel.esc.time}}</span></span>
+              <span style="font-size: 13.5px; line-height: 1.5">{{sel.esc.summary}}</span>
+              <span style="font-size: 12.5px; color: var(--muted)">Recommendation: {{sel.esc.recommendation}}</span>
+            </section>
+          </template>
+
+          <template data-k="if" value="{{sel.hasStall}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="Stalled" style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); background: color-mix(in srgb, var(--danger) 6%, var(--surface))">
+              <strong class="nw" style="font-size: 13px; color: var(--danger)">Stalled</strong>
+              <span style="flex: 1; font-size: 13px">{{sel.stall.summary}}</span>
+              <span class="nw" style="font-family: var(--mono); font-size: 12px; color: var(--faint)">{{sel.stall.time}}</span>
+            </section>
+          </template>
+
+          <template data-k="if" value="{{sel.hasRuling}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="Needs a ruling" style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 8%, var(--surface))">
+              <span style="display: flex; align-items: center; gap: 8px">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 20h19z"></path><path d="M12 10v4M12 17.2v.1"></path></svg>
+                <strong style="font-size: 13.5px; color: var(--danger)">Blocked — waiting for a ruling from ORC-01</strong>
+                <span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--faint)">{{sel.ruling.by}} · {{sel.ruling.time}}</span>
+              </span>
+              <span style="font-size: 13.5px; line-height: 1.5">{{sel.ruling.summary}}</span>
+              <dl style="margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: 12.5px">
+                <template data-k="for" list="{{sel.ruling.data}}" as="kv" hint-placeholder-count="2">
+                  <dt style="font-family: var(--mono); color: var(--faint)">{{kv.k}}</dt>
+                  <dd style="margin: 0; color: var(--muted)">{{kv.v}}</dd>
+                </template>
+              </dl>
+            </section>
+          </template>
+
+          <dl style="margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px 28px">
+            <template data-k="for" list="{{sel.meta}}" as="m" hint-placeholder-count="12">
+              <div style="display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 28px">
+                <dt style="display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; color: var(--faint)">{{m.label}}<template data-k="if" value="{{m.fromTasqx}}" hint-placeholder-val="{{ false }}"><span title="from tasqx export" style="font-size: 9.5px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); color: var(--faint)">tq</span></template></dt>
+                <dd style="margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13.5px; min-width: 0">
+                  <template data-k="if" value="{{m.isAgent}}" hint-placeholder-val="{{ false }}">
+                    <span style="min-width: 28px; height: 22px; padding: 0 3px; border-radius: 6px; display: grid; place-items: center; font-family: var(--mono); font-size: 9px; font-weight: 600; background: var(--ag-{{m.agentKey}}-bg); color: var(--ag-{{m.agentKey}})">{{m.agentMono}}</span>
+                  </template>
+                  <template data-k="if" value="{{m.isUrg}}" hint-placeholder-val="{{ false }}">
+                    <span style="font-family: var(--mono); font-weight: 700; color: {{m.prioColor}}">{{m.prio}}</span>
+                    <span style="width: 48px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; display: flex"><span style="width: {{m.pct}}%; background: {{m.color}}"></span></span>
+                    <span style="font-family: var(--mono); color: {{m.color}}">{{m.value}}</span>
+                  </template>
+                  <template data-k="if" value="{{m.isTags}}" hint-placeholder-val="{{ false }}">
+                    <template data-k="for" list="{{m.tags}}" as="tg" hint-placeholder-count="1">
+                      <span class="nw" style="font-family: var(--mono); font-size: 12.5px; padding: 1px 8px; border-radius: 6px; color: var(--accent); background: var(--accent-soft)">{{tg}}</span>
+                    </template>
+                  </template>
+                  <template data-k="if" value="{{m.isRefs}}" hint-placeholder-val="{{ false }}">
+                    <template data-k="for" list="{{m.refs}}" as="rf" hint-placeholder-count="2">
+                      <button class="lnk" onClick="{{rf.open}}" style="font-size: 13px; font-weight: 600">#{{rf.id}}</button>
+                    </template>
+                  </template>
+                  <template data-k="if" value="{{m.isText}}" hint-placeholder-val="{{ true }}">
+                    <span style="font-family: {{m.font}}; color: {{m.color}}; overflow-wrap: anywhere">{{m.value}}</span>
+                    <template data-k="if" value="{{m.hasSub}}" hint-placeholder-val="{{ false }}">
+                      <span style="font-size: 12px; color: var(--faint)">{{m.sub}}</span>
+                    </template>
+                  </template>
+                </dd>
+              </div>
+            </template>
+          </dl>
+
+          <template data-k="if" value="{{sel.hasShots}}" hint-placeholder-val="{{ false }}">
+            <section aria-label="Evidence" style="display: flex; flex-direction: column; gap: 12px">
+              <div style="display: flex; align-items: center; gap: 10px">
+                <h3 style="margin: 0; font-size: 13px; font-weight: 600">Evidence</h3>
+                <span style="font-family: var(--mono); font-size: 12px; color: var(--faint)">{{sel.shotCount}} screenshots</span>
+              </div>
+              <template data-k="for" list="{{sel.shotGroups}}" as="g" hint-placeholder-count="2">
+                <div style="display: flex; flex-direction: column; gap: 8px">
+                  <span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted)">
+                    <span class="badge" style="color: {{g.color}}; background: color-mix(in srgb, {{g.color}} 13%, transparent); font-family: var(--mono)">{{g.label}}</span>{{g.who}}
+                  </span>
+                  <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px">
+                    <template data-k="for" list="{{g.items}}" as="im" hint-placeholder-count="2">
+                      <button class="thumb" onClick="{{im.open}}" aria-label="View screenshot: {{im.caption}}">
+                        <img src="{{im.src}}" data-caption="{{im.caption}}" data-path="{{im.path}}" alt="" loading="lazy" style="display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: left top; border-bottom: 1px solid var(--line)">
+                        <span style="display: flex; flex-direction: column; gap: 2px; padding: 7px 9px 8px; min-width: 0; width: 100%">
+                          <span style="font-size: 12px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{im.caption}}</span>
+                          <span style="font-family: var(--mono); font-size: 11px; color: var(--faint)">{{im.by}} · {{im.time}}</span>
+                        </span>
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </template>
+            </section>
+          </template>
+
+          <section style="display: flex; flex-direction: column; gap: 10px">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <h3 style="margin: 0; font-size: 13px; font-weight: 600">Checks</h3>
+              <span style="font-family: var(--mono); font-size: 12px; color: var(--faint)">{{sel.checksSummary}}</span>
+            </div>
+            <ol style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden">
+              <template data-k="for" list="{{sel.checks}}" as="c" hint-placeholder-count="3">
+                <li style="display: grid; grid-template-columns: 22px 20px minmax(0, 1fr); align-items: start; gap: 10px; padding: 11px 14px; border-top: 1px solid var(--line); margin-top: -1px">
+                  <span style="font-family: var(--mono); font-size: 12.5px; color: var(--faint); padding-top: 1px">{{c.n}}</span>
+                  <span role="img" aria-label="{{c.state}}" style="width: 18px; height: 18px; margin-top: 1px; border-radius: 5px; display: grid; place-items: center; border: 1.5px solid {{c.color}}; background: {{c.fill}}; color: var(--surface)">
+                    <template data-k="if" value="{{c.passed}}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"></path></svg></template>
+                    <template data-k="if" value="{{c.failed}}" hint-placeholder-val="{{ false }}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></template>
+                  </span>
+                  <span style="display: flex; flex-direction: column; gap: 3px">
+                    <span style="font-size: 13.5px; line-height: 1.45">{{c.body}}</span>
+                    <span style="font-family: var(--mono); font-size: 11.5px; color: {{c.textColor}}">{{c.stateText}}</span>
+                  </span>
+                </li>
+              </template>
+            </ol>
+          </section>
+
+          <template data-k="if" value="{{sel.hasFindings}}" hint-placeholder-val="{{ true }}">
+            <section style="display: flex; flex-direction: column; gap: 10px">
+              <h3 style="margin: 0; font-size: 13px; font-weight: 600">Findings</h3>
+              <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px">
+                <template data-k="for" list="{{sel.findings}}" as="f" hint-placeholder-count="2">
+                  <li style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px">
+                    <span class="badge" style="margin-top: 1px; color: {{f.color}}; background: color-mix(in srgb, {{f.color}} 13%, transparent); font-family: var(--mono)">{{f.sev}}</span>
+                    <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; line-height: 1.5">{{f.what}}</span><template data-k="if" value="{{f.hasWhere}}" hint-placeholder-val="{{ false }}"><span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{f.where}}</span></template></span>
+                    <span class="nw" style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{f.by}} · {{f.stage}}</span>
+                  </li>
+                </template>
+              </ul>
+            </section>
+          </template>
+
+          <section style="display: flex; flex-direction: column; gap: 10px">
+            <h3 style="margin: 0; font-size: 13px; font-weight: 600">Related tasks</h3>
+            <template data-k="if" value="{{sel.hasRelations}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden">
+                <template data-k="for" list="{{sel.relations}}" as="r" hint-placeholder-count="1">
+                  <button class="ghost" onClick="{{r.open}}" style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 0; text-align: left; min-height: 48px">
+                    <span class="nw" style="font-size: 12px; color: var(--muted); min-width: 92px">{{r.label}}</span>
+                    <span class="nw" style="font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--accent)">#{{r.id}}</span>
+                    <span style="flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.title}}</span>
+                    <span style="width: 8px; height: 8px; border-radius: 50%; background: var(--l-{{r.lane}})" title="{{r.laneLabel}}"></span>
+                  </button>
+                </template>
+              </div>
+            </template>
+            <template data-k="if" value="{{sel.noRelations}}" hint-placeholder-val="{{ false }}">
+              <span style="font-size: 13px; color: var(--faint)">No dependencies.</span>
+            </template>
+          </section>
+
+          <section style="display: flex; flex-direction: column; gap: 10px">
+            <h3 style="margin: 0; font-size: 13px; font-weight: 600">Delivered</h3>
+            <template data-k="if" value="{{sel.hasDelivery}}" hint-placeholder-val="{{ true }}">
+              <div style="display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2)">
+                <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3.5"></circle><path d="M3 12h5.5M15.5 12H21"></path></svg>
+                  <span class="nw" style="font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--accent)">{{sel.delivery.commit}}</span>
+                  <span style="flex: 1; min-width: 160px; font-size: 13px">{{sel.delivery.summary}}</span>
+                  <span class="nw" style="font-family: var(--mono); font-size: 12px; color: var(--faint)">{{sel.delivery.by}} · {{sel.delivery.time}}</span>
+                </span>
+                <span style="display: flex; flex-wrap: wrap; gap: 6px">
+                  <template data-k="for" list="{{sel.delivery.files}}" as="fl" hint-placeholder-count="3"><span class="nw" style="font-family: var(--mono); font-size: 11.5px; padding: 1px 7px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted)">{{fl}}</span></template>
+                </span>
+                <span style="font-size: 12.5px; color: var(--muted); line-height: 1.5"><span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">verified </span>{{sel.delivery.verified}}</span>
+              </div>
+            </template>
+            <template data-k="if" value="{{sel.noDelivery}}" hint-placeholder-val="{{ false }}">
+              <span style="font-size: 13px; color: var(--faint)">Nothing delivered yet.</span>
+            </template>
+          </section>
+        </div>
+      </template>
+
+      <!-- Decisions tab -->
+      <template data-k="if" value="{{tabDecisions}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 12px; padding: 22px 24px 32px">
+          <template data-k="for" list="{{sel.decisions}}" as="d" hint-placeholder-count="2">
+            <article style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2)">
+              <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px">
+                <span style="min-width: 28px; height: 22px; padding: 0 3px; border-radius: 6px; display: grid; place-items: center; font-family: var(--mono); font-size: 9px; font-weight: 600; background: var(--ag-{{d.key}}-bg); color: var(--ag-{{d.key}})">{{d.mono}}</span>
+                <span class="nw" style="font-family: var(--mono); font-size: 12.5px; font-weight: 600">{{d.actor}}</span>
+                <span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--faint)">{{d.time}}</span>
+              </span>
+              <span style="font-size: 14px; font-weight: 500; line-height: 1.45">{{d.summary}}</span>
+              <template data-k="if" value="{{d.hasWhy}}" hint-placeholder-val="{{ true }}">
+                <span style="font-size: 13px; color: var(--muted); line-height: 1.5"><span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">why </span>{{d.why}}</span>
+              </template>
+              <template data-k="if" value="{{d.hasOptions}}" hint-placeholder-val="{{ false }}">
+                <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px">
+                  <span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">options</span>
+                  <template data-k="for" list="{{d.options}}" as="o" hint-placeholder-count="2"><span class="nw" style="padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted)">{{o}}</span></template>
+                </span>
+              </template>
+              <template data-k="if" value="{{d.hasAdvisors}}" hint-placeholder-val="{{ false }}">
+                <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px">
+                  <span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">advised by</span>
+                  <template data-k="for" list="{{d.advisors}}" as="a" hint-placeholder-count="1"><span class="nw" style="font-family: var(--mono); padding: 1px 7px; border-radius: 6px; background: var(--ag-{{a.key}}-bg); color: var(--ag-{{a.key}})">{{a.id}}</span></template>
+                </span>
+              </template>
+              <template data-k="if" value="{{d.hasAdvice}}" hint-placeholder-val="{{ false }}">
+                <div style="display: flex; flex-direction: column; gap: 8px">
+                  <template data-k="for" list="{{d.advice}}" as="ad" hint-placeholder-count="1">
+                    <div style="display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-left: 2px solid var(--ag-{{ad.key}}); background: var(--surface); border-radius: 0 8px 8px 0">
+                      <span style="display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11.5px"><span style="font-weight: 600; color: var(--ag-{{ad.key}})">advice · {{ad.who}}</span><span style="margin-left: auto; color: var(--faint)">{{ad.time}}</span></span>
+                      <template data-k="if" value="{{ad.hasQ}}" hint-placeholder-val="{{ true }}"><span style="font-size: 12px; color: var(--faint); font-style: italic">Q: {{ad.q}}</span></template>
+                      <span style="font-size: 12.5px; line-height: 1.55; color: var(--muted)">{{ad.a}}</span>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </article>
+          </template>
+          <template data-k="if" value="{{sel.noDecisions}}" hint-placeholder-val="{{ false }}">
+            <p style="margin: 0; font-size: 13px; color: var(--faint)">No decisions logged for this task.</p>
+          </template>
+        </div>
+      </template>
+
+      <!-- Annotations tab (tasqx enrichment only) -->
+      <template data-k="if" value="{{tabNotes}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 12px; padding: 22px 24px 32px">
+          <p style="margin: 0; font-size: 12.5px; color: var(--faint)">From the tasqx export. tasqx stores no author on an annotation.</p>
+          <template data-k="for" list="{{sel.notes}}" as="a" hint-placeholder-count="2">
+            <article style="display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2)">
+              <header style="display: flex; align-items: center; gap: 10px">
+                <span style="font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--accent)">[{{a.n}}]</span>
+                <span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--faint)">{{a.time}}</span>
+              </header>
+              <p style="margin: 0; font-size: 13.5px; line-height: 1.6; text-wrap: pretty; overflow-wrap: anywhere">{{a.body}}</p>
+            </article>
+          </template>
+        </div>
+      </template>
+
+      <!-- Activity tab -->
+      <template data-k="if" value="{{tabActivity}}" hint-placeholder-val="{{ false }}">
+        <div style="padding: 22px 24px 32px">
+          <ol style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column">
+            <template data-k="for" list="{{sel.events}}" as="ev" hint-placeholder-count="5">
+              <li style="display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px">
+                <span style="display: flex; flex-direction: column; align-items: center">
+                  <span title="{{ev.full}}" style="min-width: 34px; height: 28px; padding: 0 3px; flex: 0 0 auto; border-radius: 8px; display: grid; place-items: center; font-family: var(--mono); font-size: 9.5px; font-weight: 600; background: var(--ag-{{ev.key}}-bg); color: var(--ag-{{ev.key}})">{{ev.mono}}</span>
+                  <span style="flex: 1; width: 1px; min-height: 14px; background: var(--line)"></span>
+                </span>
+                <span style="display: flex; flex-direction: column; gap: 4px; padding: 3px 0 18px; min-width: 0">
+                  <span style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px">
+                    <span class="nw" style="font-family: var(--mono); font-size: 12.5px; font-weight: 600">{{ev.actor}}</span>
+                    <span class="nw" style="font-family: var(--mono); font-size: 11.5px; color: {{ev.typeColor}}; padding: 0 6px; border-radius: 5px; background: color-mix(in srgb, {{ev.typeColor}} 14%, transparent)">{{ev.type}}</span>
+                    <template data-k="if" value="{{ev.hasTo}}" hint-placeholder-val="{{ false }}">
+                      <span class="nw" style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">→ {{ev.to}}</span>
+                    </template>
+                    <span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--faint)">{{ev.time}}</span>
+                  </span>
+                  <span style="font-size: 13.5px">{{ev.summary}}</span>
+                  <template data-k="if" value="{{ev.hasText}}" hint-placeholder-val="{{ false }}">
+                    <span style="font-size: 12.5px; line-height: 1.55; color: var(--muted); padding: 8px 12px; border-left: 2px solid var(--line-strong); background: var(--surface-2); border-radius: 0 8px 8px 0; overflow-wrap: anywhere">{{ev.text}}</span>
+                  </template>
+                  <template data-k="if" value="{{ev.hasShots}}" hint-placeholder-val="{{ false }}">
+                    <span style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px">
+                      <template data-k="for" list="{{ev.shots}}" as="im" hint-placeholder-count="2">
+                        <button class="thumb" onClick="{{im.open}}" aria-label="View screenshot: {{im.caption}}" title="{{im.caption}}" style="width: 128px">
+                          <img src="{{im.src}}" data-caption="{{im.caption}}" data-path="{{im.path}}" alt="" loading="lazy" style="display: block; width: 100%; height: 80px; object-fit: cover; object-position: left top">
+                        </button>
+                      </template>
+                    </span>
+                  </template>
+                  <template data-k="if" value="{{ev.hasData}}" hint-placeholder-val="{{ false }}">
+                    <details>
+                      <summary>data ▸</summary>
+                      <pre style="margin: 6px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere">{{ev.json}}</pre>
+                    </details>
+                  </template>
+                </span>
+              </li>
+            </template>
+          </ol>
+        </div>
+      </template>
+    </aside>
+  </template>
+
+  <!-- ===== Screenshot lightbox ===== -->
+  <template data-k="if" value="{{hasLb}}" hint-placeholder-val="{{ false }}">
+    <div class="scrim" role="dialog" aria-modal="true" aria-label="Screenshot viewer" style="position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: rgba(6,7,9,.94); color: #E9ECF1">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 20px; border-bottom: 1px solid rgba(255,255,255,.1)">
+        <span class="nw" style="font-family: var(--mono); font-size: 12.5px; color: #A0A7B4">{{lb.pos}}</span>
+        <span style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+          <strong style="font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{lb.caption}}</strong>
+          <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-family: var(--mono); font-size: 12px; color: #A0A7B4">
+            <span class="badge" style="color: {{lb.stageColor}}; background: color-mix(in srgb, {{lb.stageColor}} 18%, transparent)">{{lb.stage}}</span>
+            <span class="nw">#{{lb.task}} · {{lb.by}} · {{lb.type}} · {{lb.time}}</span>
+            <span class="nw" style="color: #848C9B">{{lb.path}}</span>
+          </span>
+        </span>
+        <a href="{{lb.src}}" target="_blank" rel="noopener" class="lb-btn" style="height: 36px; padding: 0 12px; border-radius: 9px; font-size: 13px; text-decoration: none; display: inline-flex; align-items: center; gap: 8px">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg>Open original
+        </a>
+        <button class="lb-btn" onClick="{{closeLb}}" aria-label="Close viewer" style="width: 36px; height: 36px; border-radius: 9px">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+        </button>
+      </div>
+      <div style="position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 16px; padding: 20px">
+        <button class="lb-btn" onClick="{{lb.prev}}" aria-label="Previous screenshot" style="flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+        </button>
+        <img src="{{lb.src}}" data-caption="{{lb.caption}}" data-path="{{lb.rawPath}}" alt="{{lb.caption}}" style="flex: 0 1 auto; min-width: 0; max-width: calc(100% - 140px); max-height: 100%; object-fit: contain; border-radius: 10px; box-shadow: 0 30px 90px rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.1)">
+        <button class="lb-btn" onClick="{{lb.next}}" aria-label="Next screenshot" style="flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+        </button>
+      </div>
+      <div class="scroll" style="display: flex; justify-content: center; gap: 8px; padding: 12px 20px 18px; overflow-x: auto; border-top: 1px solid rgba(255,255,255,.1)">
+        <template data-k="for" list="{{lb.strip}}" as="st" hint-placeholder-count="4">
+          <button class="thumb" aria-current="{{st.current}}" onClick="{{st.pick}}" aria-label="Screenshot {{st.n}}: {{st.caption}}" title="{{st.caption}}" style="flex: 0 0 auto; width: 104px; background: #1B1E24; border-color: rgba(255,255,255,.14)">
+            <img src="{{st.src}}" data-caption="{{st.caption}}" data-path="{{st.path}}" alt="" loading="lazy" style="display: block; width: 100%; height: 64px; object-fit: cover; object-position: left top; opacity: {{st.opacity}}">
+          </button>
+        </template>
+      </div>
+    </div>
+  </template>
+</div>
+</template>
+<div id="app"></div>
+<script>
+/*
+ * swarm-derive.js — reference implementation of the dashboard's state derivation.
+ *
+ * Pure functions, no DOM. Works in the browser (window.SwarmDerive) and in Node (module.exports).
+ *   derive(events, tasqx?) -> { project, agents, tasks, decisions, advice, escalations, events }
+ *   tasqxAdapter(exportDoc) -> the optional enrichment map derive() expects
+ *   parseJsonl(text)        -> events (skips malformed lines, as the current dashboard does)
+ *
+ * The dashboard must produce the same state as this module for the same input.
+ * test/derive.test.js pins it against fixtures/events.real.jsonl and the demo logs.
+ */
+(function (root) {
+const Component = {
+  roles() {
+    return {
+      ORC: ['Orchestrator', 'orc'],
+      PRD: ['Product manager', 'disc'], PLN: ['Delivery planner', 'disc'], RES: ['Researcher / analyst', 'disc'], UXR: ['UX researcher', 'disc'], BIZ: ['Business analyst', 'disc'], LEG: ['Legal / compliance', 'disc'],
+      ARC: ['Software architect', 'des'], UXD: ['UX/UI designer', 'des'], DBA: ['Data / database engineer', 'des'], SEC: ['Security architect', 'des'], VIS: ['Visual / brand designer', 'des'], UXW: ['UX writer', 'des'],
+      DEV: ['Backend engineer', 'build'], FED: ['Frontend engineer', 'build'], MOB: ['Mobile engineer', 'build'], INT: ['Integration engineer', 'build'], MLE: ['ML / AI engineer', 'build'], DAT: ['Data engineer', 'build'],
+      REV: ['Code reviewer', 'qual'], QA: ['QA / test engineer', 'qual'], PEN: ['Security tester', 'qual'], PRF: ['Performance engineer', 'qual'], A11: ['Accessibility tester', 'qual'], TST: ['Tester', 'qual'],
+      OPS: ['DevOps / platform', 'ops'], REL: ['Release manager', 'ops'], SRE: ['Site reliability', 'ops'], FIN: ['Cloud cost / FinOps', 'ops'],
+      WRI: ['Technical writer', 'docs'], MKT: ['Marketing', 'docs'], SUP: ['Support', 'docs'], DRL: ['Developer relations', 'docs']
+    };
+  },
+  derive(events, tasqx) {
+    const ROLES = Component.roles();
+    const shortId = (a) => { const m = /([A-Z][A-Z0-9]*-\d+)$/.exec(a || ''); return m ? m[1] : (a || ''); };
+    const codeOf = (id) => id.split('-')[0];
+    const project = { name: '', goal: '', phase: null, phases: [], closed: null, started: null };
+    const agents = {}; const tasks = {}; const decisions = []; const advice = []; const escalations = [];
+    const agent = (full, ts) => {
+      const id = shortId(full);
+      if (!agents[id]) {
+        const r = ROLES[codeOf(id)] || ['Unknown role', 'build'];
+        agents[id] = { id: id, full: full, code: codeOf(id), num: +(id.split('-')[1] || 1), role: r[0], key: r[1], status: 'idle', task: null, hires: 0, hiredAt: null, released: null, reason: '', model: null, effort: null, why: '', last: null, pending: null };
+      }
+      return agents[id];
+    };
+    const task = (id) => {
+      if (!tasks[id]) tasks[id] = { id: +id, title: '', dependsOn: [], checks: [], checkState: {}, lane: 'backlog', sub: 'open', role: null, milestone: null, dev: null, reviewer: null, tester: null, created: null, createdBy: null, updated: null, commit: null, mergedCommit: null, delivery: null, findings: [], reviewFails: 0, testFails: 0, ruling: null, stalled: null, events: [], decisions: [], escalations: [], artifacts: [] };
+      return tasks[id];
+    };
+    const addFindings = (t, list, by, stage) => (list || []).forEach((f) => {
+      if (typeof f === 'string') { const m = /^(\w+):\s*(.*)$/.exec(f); t.findings.push({ sev: m ? m[1] : 'note', what: m ? m[2] : f, where: '', by: by, stage: stage }); return; }
+      t.findings.push({ sev: f.sev || f.severity || 'note', what: f.what || f.issue || '', where: f.where || (f.file ? f.file + (f.line ? ':' + f.line : '') : ''), by: by, stage: stage });
+    });
+    for (const e of events) {
+      const d = e.data || {};
+      if (!project.name) { const m = /^(.*)-[A-Z][A-Z0-9]*-\d+$/.exec(e.actor || ''); if (m) project.name = m[1]; }
+      const actor = agent(e.actor, e.ts); actor.last = e.ts;
+      const t = e.task != null ? task(e.task) : null;
+      if (t) { t.events.push(e); t.updated = e.ts; if (t.stalled && shortId(e.actor) !== 'ORC-01') t.stalled = null; }
+      if (t && Array.isArray(d.artifacts)) d.artifacts.forEach((a) => { if (a && a.path) t.artifacts.push({ path: a.path, caption: a.caption || a.path.split('/').pop(), kind: a.kind || 'file', by: shortId(e.actor), type: e.type, ts: e.ts, ev: e }); });
+      switch (e.type) {
+        case 'project_start': project.goal = d.goal || e.summary; project.started = e.ts; project.closed = null; break;
+        case 'phase': project.phase = d.phase; project.closed = null; project.phases.push({ phase: d.phase, ts: e.ts, label: e.summary }); break;
+        case 'project_close': project.closed = Object.assign({ ts: e.ts, summary: e.summary }, d); break;
+        case 'decision':
+          decisions.push(e); if (t) t.decisions.push(e);
+          if (d.resolves) escalations.forEach((x) => { if (x.id === d.resolves) x.resolved = e; });
+          break;
+        case 'escalate': { const x = { id: d.id || e.ts, e: e, resolved: null }; escalations.push(x); if (t) t.escalations.push(x); break; }
+        case 'advice_request': advice.push({ req: e, to: shortId(d.to), ans: null }); if (d.to) agent(d.to, e.ts).pending = 'advice'; break;
+        case 'advice': { const who = shortId(e.actor); const open = advice.filter((a) => a.to === who && !a.ans).pop(); if (open) open.ans = e; else advice.push({ req: null, to: who, ans: e }); actor.pending = null; break; }
+        case 'hire': { const a = agent(d.session || e.actor, e.ts); a.full = d.session || a.full; a.hires++; a.status = 'idle'; a.task = null; a.released = null; a.reason = d.reason || ''; a.model = d.model || null; a.effort = d.effort || null; a.why = d.why || ''; a.hiredAt = e.ts; break; }
+        case 'release': if (d.session) { const a = agent(d.session, e.ts); a.status = 'released'; a.task = null; a.released = e.ts; a.pending = null; } break;
+        case 'task_create': Object.assign(t, { title: d.title || e.summary, dependsOn: (d.depends_on || []).map(Number), checks: d.checks || [], created: e.ts, createdBy: shortId(e.actor), role: d.role || null, milestone: d.milestone || null }); break;
+        case 'assign': case 'reassign':
+          if (t) { if (e.type === 'reassign' && t.dev && agents[t.dev] && agents[t.dev].task === t.id) Object.assign(agents[t.dev], { status: 'idle', task: null }); t.dev = shortId(d.to); t.lane = 'doing'; t.sub = t.reviewFails || t.testFails ? 'rework' : 'assigned'; t.ruling = null; }
+          if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: t ? t.id : null }); break;
+        case 'task_start': {
+          if (!t) break;
+          const who = shortId(e.actor);
+          if (who === t.reviewer && t.lane === 'review') { t.sub = 'reviewing'; actor.status = 'reviewing'; }
+          else if (who === t.tester && t.lane === 'test') { t.sub = 'testing'; actor.status = 'testing'; }
+          else { t.lane = 'doing'; t.sub = t.reviewFails || t.testFails ? 'rework' : 'working'; actor.status = 'working'; t.dev = t.dev || who; }
+          actor.task = t.id; t.ruling = null; break;
+        }
+        case 'delivered': {
+          if (!t) break; // a delivery without a task (spec, plan) only shows in the activity of the project
+          const m = /@([0-9a-f]{7,40})/.exec(e.summary) || /commit ([0-9a-f]{7,40})/.exec(e.summary);
+          t.commit = (m && m[1]) || d.commit || t.commit;
+          t.delivery = { commit: t.commit, summary: e.summary.replace(/\s*@[0-9a-f]+$/, ''), files: d.files || [], verified: d.verified || d.verify || '', by: shortId(e.actor), ts: e.ts };
+          addFindings(t, d.findings, shortId(e.actor), 'delivery');
+          t.lane = 'review'; t.sub = 'awaiting_review'; Object.assign(actor, { status: 'idle', task: null }); break;
+        }
+        case 'blocked': if (!t) break; t.ruling = { ts: e.ts, by: shortId(e.actor), summary: e.summary, data: d }; t.sub = 'needs_ruling'; Object.assign(actor, { status: 'blocked', task: t.id }); break;
+        case 'stall': if (t) t.stalled = { ts: e.ts, summary: e.summary, worker: shortId(d.worker || '') }; break;
+        case 'review_assign': t.reviewer = shortId(d.to); t.lane = 'review'; t.sub = 'awaiting_review'; if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: t.id }); break;
+        case 'review_pass': case 'review_fail': case 'test_pass': case 'test_fail': {
+          if (!t) break;
+          Object.assign(t.checkState, d.checks || {});
+          addFindings(t, d.findings, shortId(e.actor), e.type.indexOf('test') === 0 ? 'test' : 'review');
+          Object.assign(actor, { status: 'idle', task: null });
+          if (e.type === 'review_pass') { t.lane = 'test'; t.sub = 'awaiting_tester'; }
+          else if (e.type === 'test_pass') { t.lane = 'test'; t.sub = 'awaiting_merge'; }
+          else { t.lane = 'doing'; t.sub = 'rework'; if (e.type === 'review_fail') t.reviewFails++; else t.testFails++; }
+          break;
+        }
+        case 'test_assign': t.tester = shortId(d.to); t.lane = 'test'; t.sub = 'awaiting_tester'; if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: t.id }); break;
+        case 'merged': if (t) { t.mergedCommit = d.commit || t.commit; t.lane = 'test'; t.sub = 'merged'; } Object.assign(actor, { status: 'idle', task: null }); break;
+        case 'task_complete': t.lane = 'done'; t.sub = 'done'; t.commit = t.mergedCommit || d.commit || t.commit; if (d.reviewer && !t.reviewer) t.reviewer = shortId(d.reviewer); break;
+        default: break; // message and unknown types: activity only
+      }
+    }
+    Object.keys(agents).forEach((k) => { const a = agents[k]; if (project.name && a.full.indexOf(project.name + '-') !== 0) a.full = project.name + '-' + a.id; if (a.pending === 'advice' && a.status === 'idle') a.status = 'advising'; });
+    if (agents['ORC-01']) { agents['ORC-01'].status = project.closed ? 'idle' : 'active'; agents['ORC-01'].task = null; agents['ORC-01'].hiredAt = project.started; }
+    Object.keys(tasks).forEach((id) => { tasks[id].tq = tasqx && tasqx[id] ? tasqx[id] : null; });
+    // Link each decision to the advice that fed it: the latest answer by each advisor before the decision.
+    decisions.forEach((dEv) => {
+      const adv = ((dEv.data || {}).advised_by || []).map(shortId);
+      dEv._advice = adv.map((who) => advice.filter((a) => a.to === who && a.ans && a.ans.ts <= dEv.ts).pop()).filter(Boolean);
+    });
+    return { project: project, agents: agents, tasks: tasks, decisions: decisions, advice: advice, escalations: escalations, events: events };
+  }
+};
+
+/* Optional enrichment from `tasqx export` (an array of tasks, or a document with .tasks).
+ * Keys the result by short_id. Role and milestone tags are dropped from the tag list
+ * because the event log already carries them (task_create data.role / data.milestone). */
+function tasqxAdapter(doc) {
+  const list = Array.isArray(doc) ? doc : (doc && Array.isArray(doc.tasks) ? doc.tasks : []);
+  const dur = (iso) => { if (!iso) return ''; const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/.exec(iso); if (!m) return iso; const d = +(m[1] || 0), h = +(m[2] || 0) + d * 24, mi = +(m[3] || 0); return (h ? h + 'h' : '') + (mi ? mi + 'm' : (h ? '' : '0m')); };
+  const secs = (s) => { s = s || 0; const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? h + 'h' + (m ? m + 'm' : '') : m + 'm'; };
+  const out = {};
+  list.forEach((t) => {
+    if (t.short_id == null) return;
+    out[t.short_id] = {
+      priority: t.priority || null,
+      urgency: typeof t.urgency === 'number' ? t.urgency : 0,
+      tags: (t.tags || []).filter((g) => !/^role-/.test(g) && !/^m\d+$/.test(g)).map((g) => (g.charAt(0) === '+' ? g : '+' + g)),
+      estimate: dur(t.estimate), tracked: secs(t.tracked_seconds),
+      due: t.due ? t.due.slice(0, 10) : null,
+      annotations: (t.annotations || []).map((a) => ({ body: a.body, created: a.created })),
+      checks: t.checks || []
+    };
+  });
+  return out;
+}
+
+function parseJsonl(text) {
+  return String(text).split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch (e) { return []; } });
+}
+
+const api = { derive: (ev, tq) => Component.derive(ev, tq), roles: () => Component.roles(), tasqxAdapter: tasqxAdapter, parseJsonl: parseJsonl };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SwarmDerive = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+(function () {
+  const tpl = document.getElementById('tpl');
+  const root = document.getElementById('app');
+  let inst = null;
+  const lookup = (path, scope) => {
+    path = path.trim();
+    if (path === 'true') return true; if (path === 'false') return false;
+    if (/^-?\d+(\.\d+)?$/.test(path)) return +path;
+    return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), scope);
+  };
+  const whole = /^\{\{\s*([^}]+?)\s*\}\}$/;
+  const interp = (str, scope) => str.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, p) => { const v = lookup(p, scope); return v == null ? '' : String(v); });
+  function renderNodes(nodes, scope, parent) {
+    nodes.forEach((n) => {
+      if (n.nodeType === 3) { parent.appendChild(document.createTextNode(interp(n.nodeValue, scope))); return; }
+      if (n.nodeType !== 1) return;
+      if (n.tagName === 'TEMPLATE' && n.dataset.k === 'if') {
+        if (lookup(n.getAttribute('value').replace(/^\{\{|\}\}$/g, ''), scope)) renderNodes([...n.content.childNodes], scope, parent);
+        return;
+      }
+      if (n.tagName === 'TEMPLATE' && n.dataset.k === 'for') {
+        const list = lookup(n.getAttribute('list').replace(/^\{\{|\}\}$/g, ''), scope) || [];
+        const as = n.getAttribute('as');
+        list.forEach((item, i) => renderNodes([...n.content.childNodes], Object.assign(Object.create(scope), { [as]: item, $index: i }), parent));
+        return;
+      }
+      const el = document.importNode(n, false);
+      let valueProp;
+      [...n.attributes].forEach((a) => {
+        const m = whole.exec(a.value);
+        if (/^on[A-Z]/.test(a.name) || /^on[a-z]+$/.test(a.name) && m) {
+          el.removeAttribute(a.name);
+          const fn = m ? lookup(m[1], scope) : null;
+          let ev = a.name.slice(2).toLowerCase();
+          if (ev === 'change' && n.tagName === 'INPUT') ev = 'input';
+          if (typeof fn === 'function') el.addEventListener(ev, fn);
+          return;
+        }
+        if (m) {
+          const v = lookup(m[1], scope);
+          if (v == null || v === false && !/^(aria|data)-/.test(a.name)) el.removeAttribute(a.name);
+          else el.setAttribute(a.name, String(v));
+          if (a.name === 'value') valueProp = v;
+        } else if (a.value.indexOf('{{') !== -1) {
+          el.setAttribute(a.name, interp(a.value, scope));
+        }
+      });
+      // Raw attribute names from the source (onClick) are lower-cased by the parser.
+      renderNodes([...(n.tagName === 'TEMPLATE' ? n.content.childNodes : n.childNodes)], scope, el);
+      if (valueProp !== undefined && 'value' in el) el.value = valueProp == null ? '' : valueProp;
+      parent.appendChild(el);
+    });
+  }
+  // Live re-renders rebuild the DOM, so everything the user is looking at is carried across by a stable key:
+  // focus, caret, scroll positions, open <details>, and whether a drawer already slid in (so it does not slide again).
+  const keyOf = (el) => {
+    const parts = [];
+    for (let n = el; n && n !== root; n = n.parentElement) {
+      parts.push(n.tagName + (n.id ? '#' + n.id : '') + (n.getAttribute('aria-label') ? '[' + n.getAttribute('aria-label') + ']' : '') + (n.getAttribute('role') ? '@' + n.getAttribute('role') : ''));
+    }
+    return parts.join('<');
+  };
+  const index = (sel) => { const m = new Map(); root.querySelectorAll(sel).forEach((el) => { let k = keyOf(el), i = 0; while (m.has(k + '|' + i)) i++; m.set(k + '|' + i, el); }); return m; };
+  const triggers = [];
+  function render() {
+    const active = document.activeElement;
+    const focusKey = active && root.contains(active) ? [...index('*').entries()].find((x) => x[1] === active) : null;
+    const caret = active && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+    const scrolls = new Map(); index('.scroll, aside, main').forEach((el, k) => { if (el.scrollTop || el.scrollLeft) scrolls.set(k, [el.scrollTop, el.scrollLeft]); });
+    const opened = new Set(); index('details').forEach((el, k) => { if (el.open) opened.add(k); });
+    const shown = new Set(index('.drawer, .scrim').keys());
+    // Pulses keep their phase across renders instead of restarting every poll.
+    document.documentElement.style.setProperty('--pd', -(performance.now() % 1800) + 'ms');
+    const frag = document.createDocumentFragment();
+    renderNodes([...tpl.content.childNodes], inst.renderVals(), frag);
+    root.replaceChildren(frag);
+    index('.drawer, .scrim').forEach((el, k) => { if (shown.has(k)) el.classList.add('still'); });
+    index('details').forEach((el, k) => { if (opened.has(k)) el.open = true; });
+    index('.scroll, aside, main').forEach((el, k) => { const s = scrolls.get(k); if (s) { el.scrollTop = s[0]; el.scrollLeft = s[1]; } });
+    if (focusKey) { const f = index('*').get(focusKey[0]); if (f) { f.focus({ preventScroll: true }); if (caret != null) try { f.setSelectionRange(caret, caret); } catch (e) {} } }
+    // Overlays: focus moves into one when it opens and back to what opened it when it closes.
+    const st = inst.state; const depth = st.lb ? 2 : (st.sel != null || st.drawer ? 1 : 0);
+    if (depth > triggers.length) {
+      while (triggers.length < depth) triggers.push(focusKey ? focusKey[0] : null);
+      const close = st.lb ? root.querySelector('[aria-modal="true"] button[aria-label="Close viewer"]') : root.querySelector('aside button[aria-label^="Close"]');
+      if (close) close.focus();
+    } else if (depth < triggers.length) {
+      const back = triggers[depth]; triggers.length = depth;
+      const f = back && index('*').get(back); if (f) f.focus({ preventScroll: true });
+    }
+    window.dispatchEvent(new Event('sw-render'));
+  }
+  window.DCLogic = class { constructor(props) { this.props = props || {}; this.state = {}; } setState(p) { Object.assign(this.state, typeof p === 'function' ? p(this.state) : p); render(); } forceUpdate() { render(); } };
+  window.__boot = (C) => { inst = new C({}); window.__inst = inst; render(); return inst; };
+})();
+
+</script>
+<script>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.M = SwarmDerive.derive([]); this.hasTq = false; this.error = null;
+    let theme = null; try { theme = localStorage.getItem('swarm-theme'); } catch (e) {}
+    if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    this.state = Object.assign({
+      theme: theme, query: '', agent: null, tag: '', prio: '', milestone: '',
+      blockedOnly: false, attentionOnly: false, hideDone: false,
+      collapsed: {}, sel: null, lb: null, tab: 'overview', drawer: null,
+      rosterQuery: '', decisionScope: 'all', escHidden: null
+    }, Component.fromHash());
+    window.addEventListener('hashchange', () => this.setState(Component.fromHash()));
+    window.addEventListener('sw-render', () => this.toHash());
+  }
+
+  // New data from the poller (see the live data section below).
+  load(live) {
+    this.M = SwarmDerive.derive(live.events, live.tq);
+    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = live.error;
+    this.forceUpdate();
+  }
+
+  /* Filters live in the URL hash, so a filtered board can be bookmarked: #ms=m2&tag=%2Bperf&hide=1 */
+  static fromHash() {
+    const h = new URLSearchParams(location.hash.slice(1));
+    return { query: h.get('q') || '', agent: h.get('agent') || null, milestone: h.get('ms') || '', tag: h.get('tag') || '', prio: h.get('prio') || '',
+      attentionOnly: h.get('att') === '1', blockedOnly: h.get('deps') === '1', hideDone: h.get('hide') === '1' };
+  }
+  toHash() {
+    const s = this.state; const h = new URLSearchParams();
+    if (s.query) h.set('q', s.query); if (s.agent) h.set('agent', s.agent); if (s.milestone) h.set('ms', s.milestone);
+    if (s.tag) h.set('tag', s.tag); if (s.prio) h.set('prio', s.prio);
+    if (s.attentionOnly) h.set('att', '1'); if (s.blockedOnly) h.set('deps', '1'); if (s.hideDone) h.set('hide', '1');
+    const next = h.toString() ? '#' + h.toString() : '';
+    if (next !== location.hash && !(next === '' && location.hash === '#')) history.replaceState(null, '', next || location.pathname + location.search);
+  }
+
+  static roles() { return SwarmDerive.roles(); }
+
+  // Only artifacts/... under .swarm/ may become an image or link: no scheme, no absolute path, no '..' segment.
+  static src(path) {
+    path = String(path || '');
+    if (!/^artifacts\//.test(path) || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.split(/[\\/]/).some((x) => x === '..') || /[\\?#]/.test(path)) return null;
+    return path.split('/').map(encodeURIComponent).join('/');
+  }
+
+  renderVals() {
+    const s = this.state;
+    const M = this.M;
+    const theme = s.theme;
+    const railSize = 12;
+    const hasTasqx = this.hasTq;
+    const tasks = Object.keys(M.tasks).map((k) => M.tasks[k]);
+    const byId = M.tasks;
+    const agentList = Object.keys(M.agents).map((k) => M.agents[k]);
+    const AG = M.agents;
+
+    const fmt = (iso) => { if (!iso) return ''; const d = new Date(iso); const p = (n) => (n < 10 ? '0' : '') + n; return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); };
+    const hm = (iso) => fmt(iso).slice(0, 5);
+    const sid = (a) => { const m = /([A-Z][A-Z0-9]*-\d+)$/.exec(a || ''); return m ? m[1] : (a || ''); };
+    const monoOf = (id) => { if (!id) return ''; const p = id.split('-'); const n = +(p[1] || 1); return p[0] === 'ORC' ? 'ORC' : p[0] + (n > 1 ? n : ''); };
+    const keyOf = (id) => AG[id] ? AG[id].key : ((Component.roles()[id.split('-')[0]] || [0, 'build'])[1]);
+
+    const LANES = [
+      { key: 'backlog', label: 'Backlog', source: 'task_create', emptyTitle: 'Backlog is clear', emptyHint: 'PLN-01 adds tasks here when it plans the work.' },
+      { key: 'doing', label: 'Doing', source: 'assign · task_start · blocked · *_fail', emptyTitle: 'Nothing in progress', emptyHint: 'Tasks land here when ORC-01 assigns them.' },
+      { key: 'review', label: 'Review', source: 'delivered · review_assign', emptyTitle: 'No reviews waiting', emptyHint: 'Delivered work waits here for a reviewer.' },
+      { key: 'test', label: 'Test', source: 'review_pass · test_* · merged', emptyTitle: 'Nothing under test', emptyHint: 'Reviewed work is tested, then merged to main.' },
+      { key: 'done', label: 'Done', source: 'task_complete', emptyTitle: 'Nothing done yet', emptyHint: 'Merged and completed tasks collect here.' }
+    ];
+    const laneLabel = {}; LANES.forEach((l) => { laneLabel[l.key] = l.label; });
+
+    const SUB = {
+      open: null, done: null,
+      assigned: { label: 'assigned', color: 'var(--l-doing)' },
+      working: { label: 'working', color: 'var(--live)', pulse: true },
+      rework: { label: 'rework', color: 'var(--warn)', pulse: true },
+      needs_ruling: { label: 'needs ruling', color: 'var(--danger)' },
+      awaiting_review: { label: 'awaiting reviewer', color: 'var(--muted)' },
+      reviewing: { label: 'reviewing', color: 'var(--l-review)', pulse: true },
+      awaiting_tester: { label: 'awaiting tester', color: 'var(--muted)' },
+      testing: { label: 'testing', color: 'var(--l-test)', pulse: true },
+      awaiting_merge: { label: 'awaiting MERGE', color: 'var(--muted)' },
+      merged: { label: 'merged · awaiting completion', color: 'var(--l-done)' }
+    };
+    const urgColor = (u) => u >= 12 ? 'var(--danger)' : (u >= 6 ? 'var(--warn)' : 'var(--quiet)');
+    const urgPct = (u) => Math.min(u / 12, 1) * 100;
+    const prioColor = (p) => p === 'H' ? 'var(--danger)' : (p === 'M' ? 'var(--warn)' : 'var(--muted)');
+    const isWaiting = (t) => t.lane === 'backlog' && t.dependsOn.some((b) => byId[b] && byId[b].lane !== 'done');
+    const needsAttention = (t) => t.sub === 'needs_ruling' || t.sub === 'rework' || !!t.stalled || t.escalations.some((x) => !x.resolved);
+    const blocksOf = (t) => tasks.filter((x) => x.dependsOn.indexOf(t.id) !== -1).map((x) => x.id);
+    const isImg = (a) => a.kind === 'screenshot' || /\.(png|jpe?g|gif|webp|svg)$/i.test(a.path);
+    const imgsOf = (t) => t.artifacts.filter(isImg);
+    const STAGE = { delivered: ['delivery', 'var(--l-review)'], review_pass: ['review', 'var(--l-done)'], review_fail: ['review', 'var(--danger)'], test_pass: ['test', 'var(--l-done)'], test_fail: ['test', 'var(--danger)'], blocked: ['blocked', 'var(--danger)'] };
+    const stageOf = (a) => STAGE[a.type] || [a.type === 'task_start' || a.type === 'message' ? (a.by && byId && AG[a.by] && AG[a.by].key === 'qual' ? 'test' : 'progress') : a.type, 'var(--muted)'];
+    const openLb = (taskId, i) => () => this.setState({ lb: { task: taskId, i: i } });
+    const subOf = (t) => {
+      if (isWaiting(t)) return null;
+      if (t.escalations.some((x) => !x.resolved)) return { label: 'waiting on you', color: 'var(--danger)' };
+      if (t.stalled) return { label: 'stalled', color: 'var(--danger)' };
+      return SUB[t.sub];
+    };
+
+    const open = (id) => () => this.setState({ sel: id, tab: 'overview', drawer: null });
+    const q = s.query.trim().toLowerCase().replace(/^#/, '');
+    const match = (t) => {
+      if (s.agent && s.agent !== 'ORC-01' && [t.dev, t.reviewer, t.tester].indexOf(s.agent) === -1) return false;
+      if (s.milestone && t.milestone !== s.milestone) return false;
+      if (hasTasqx && s.tag && !(t.tq && t.tq.tags.indexOf(s.tag) !== -1)) return false;
+      if (hasTasqx && s.prio && !(t.tq && t.tq.priority === s.prio)) return false;
+      if (s.blockedOnly && !isWaiting(t)) return false;
+      if (s.attentionOnly && !needsAttention(t)) return false;
+      if (!q) return true;
+      return [String(t.id), t.title.toLowerCase(), t.commit || '', t.role || '', t.tq ? t.tq.tags.join(' ') : ''].join(' ').indexOf(q) !== -1;
+    };
+    const person = (id, as) => ({ id: id, full: AG[id] ? AG[id].full : id, key: keyOf(id), mono: monoOf(id), as: as });
+
+    let shown = 0;
+    const filtering = !!(q || s.agent || s.tag || s.prio || s.milestone || s.blockedOnly || s.attentionOnly);
+    const lanes = LANES.map((l) => {
+      const hiddenByToggle = l.key === 'done' && s.hideDone;
+      const list = tasks.filter((t) => t.lane === l.key && match(t) && !hiddenByToggle)
+        .sort((a, b) => (needsAttention(b) - needsAttention(a)) || (hasTasqx && a.tq && b.tq ? b.tq.urgency - a.tq.urgency : a.id - b.id))
+        .map((t) => {
+          const people = [];
+          if (t.dev) people.push(person(t.dev, 'builder'));
+          if (t.reviewer) people.push(person(t.reviewer, 'reviewer'));
+          if (t.tester) people.push(person(t.tester, 'tester'));
+          const n = t.checks.length;
+          const passed = Object.keys(t.checkState).filter((k) => t.checkState[k] === 'pass').length;
+          const failed = Object.keys(t.checkState).filter((k) => t.checkState[k] === 'fail').length;
+          const sub = subOf(t);
+          const tags = hasTasqx && t.tq ? t.tq.tags : [];
+          const bl = blocksOf(t);
+          const waiting = isWaiting(t);
+          const att = needsAttention(t);
+          return {
+            id: t.id, title: t.title,
+            hasUrg: !!(hasTasqx && t.tq), priority: t.tq ? t.tq.priority : '', urgency: t.tq ? t.tq.urgency.toFixed(1) : '',
+            prioColor: prioColor(t.tq && t.tq.priority), urgPct: urgPct(t.tq ? t.tq.urgency : 0), urgColor: urgColor(t.tq ? t.tq.urgency : 0),
+            hasState: !!sub, stateLabel: sub ? sub.label : '', stateColor: sub ? sub.color : 'transparent', stateDotCls: sub && sub.pulse ? 'pulse' : '',
+            stateTitle: t.ruling ? t.ruling.summary : (t.stalled ? t.stalled.summary : ''),
+            border: att ? 'color-mix(in srgb, ' + (t.sub === 'rework' && !t.stalled ? 'var(--warn)' : 'var(--danger)') + ' 45%, var(--line))' : 'var(--line)',
+            hasMilestone: !!t.milestone, milestone: t.milestone || '',
+            tags: tags, isWaiting: waiting, waitingText: t.dependsOn.filter((b) => byId[b] && byId[b].lane !== 'done').map((b) => '#' + b).join(' '),
+            hasBlocks: bl.length > 0 && t.lane !== 'done', blocksText: bl.map((b) => '#' + b).join(' '),
+            hasMeta: !!(t.milestone || t.role || tags.length || waiting || (bl.length && t.lane !== 'done')),
+            people: people, unassigned: !t.dev, roleText: t.role ? t.role.replace('role-', '') : '',
+            checksText: passed + '/' + n, checksColor: failed ? 'var(--danger)' : (n && passed === n ? 'var(--l-done)' : 'var(--muted)'),
+            hasDecisions: t.decisions.length > 0, decisionCount: t.decisions.length,
+            hasCommit: !!t.commit, commit: t.commit || '',
+            hasShot: imgsOf(t).length > 0, shotCount: imgsOf(t).length,
+            shot: imgsOf(t).length ? Component.src(imgsOf(t)[imgsOf(t).length - 1].path) : '', shotCaption: imgsOf(t).length ? imgsOf(t)[imgsOf(t).length - 1].caption : '', shotPath: imgsOf(t).length ? imgsOf(t)[imgsOf(t).length - 1].path : '',
+            updated: hm(t.updated),
+            sel: s.sel === t.id, open: open(t.id)
+          };
+        });
+      shown += list.length;
+      const collapsed = !!s.collapsed[l.key] || hiddenByToggle;
+      return Object.assign({}, l, {
+        tasks: list, count: list.length, empty: list.length === 0,
+        emptyTitle: filtering ? 'No matches' : l.emptyTitle,
+        emptyHint: filtering ? 'Nothing in this lane matches the current filters.' : l.emptyHint,
+        collapsed: collapsed, open: !collapsed,
+        toggle: () => {
+          if (l.key === 'done' && s.hideDone) { this.setState({ hideDone: false }); return; }
+          const c = Object.assign({}, s.collapsed); c[l.key] = !c[l.key]; this.setState({ collapsed: c });
+        }
+      });
+    });
+
+    const total = tasks.length;
+    const doneCount = tasks.filter((t) => t.lane === 'done').length;
+    const segs = LANES.map((l) => { const n = tasks.filter((t) => t.lane === l.key).length; return { key: l.key, pct: total ? (n / total) * 100 : 0, title: l.label + ': ' + n, n: n }; }).filter((x) => x.n > 0);
+    const milestones = [];
+    tasks.forEach((t) => { if (t.milestone && milestones.indexOf(t.milestone) === -1) milestones.push(t.milestone); });
+    milestones.sort();
+    const milestoneOptions = milestones.map((m) => { const all = tasks.filter((t) => t.milestone === m); return { value: m, label: m + ' · ' + all.filter((t) => t.lane === 'done').length + '/' + all.length + ' done' }; });
+
+    // Project + phases
+    const P = M.project;
+    const PH = ['intake', 'spec', 'plan', 'execute', 'verify', 'integrate', 'close'];
+    const curIdx = PH.indexOf(P.phase);
+    const seen = {}; P.phases.forEach((p) => { seen[p.phase] = p; });
+    const phases = PH.map((p, i) => {
+      const state = P.closed ? 'done' : (i < curIdx ? 'done' : (i === curIdx ? 'current' : 'upcoming'));
+      return {
+        label: p.charAt(0).toUpperCase() + p.slice(1), current: state === 'current' ? 'step' : 'false', notLast: i < PH.length - 1,
+        title: seen[p] ? seen[p].label + ' · ' + fmt(seen[p].ts) : 'not reached',
+        border: state === 'current' ? 'var(--accent)' : 'var(--line)', bg: state === 'current' ? 'var(--accent-soft)' : 'transparent',
+        color: state === 'upcoming' ? 'var(--faint)' : 'var(--ink)',
+        dot: state === 'done' ? 'var(--l-done)' : (state === 'current' ? 'var(--accent)' : 'var(--line-strong)')
+      };
+    });
+    const lastTs = M.events.length ? M.events[M.events.length - 1].ts : null;
+    const project = {
+      name: P.name, goal: P.goal, isClosed: !!P.closed,
+      closedTime: P.closed ? hm(P.closed.ts) : '', closedSummary: P.closed ? P.closed.summary : '',
+      cut: P.closed ? P.closed.cut || [] : [], risks: P.closed ? P.closed.risks || [] : [],
+      hasCut: !!(P.closed && P.closed.cut && P.closed.cut.length), hasRisks: !!(P.closed && P.closed.risks && P.closed.risks.length)
+    };
+    // Open escalations ("needs you")
+    const openEsc = M.escalations.filter((x) => !x.resolved);
+    const esc = openEsc.length ? openEsc[openEsc.length - 1] : null;
+    const escView = esc ? {
+      summary: esc.e.summary, question: (esc.e.data || {}).question || '', time: hm(esc.e.ts),
+      options: ((esc.e.data || {}).options || []), recommendation: (esc.e.data || {}).recommendation || '',
+      hasTask: !!esc.e.task, task: esc.e.task, openTask: esc.e.task ? open(+esc.e.task) : null,
+      more: openEsc.length > 1 ? '+' + (openEsc.length - 1) + ' more' : '', hasMore: openEsc.length > 1
+    } : { options: [] };
+
+    // Agents
+    const STATUS = {
+      active: { label: 'Orchestrating', color: 'var(--accent)' },
+      working: { label: 'Working', color: 'var(--live)', pulse: true },
+      reviewing: { label: 'Reviewing', color: 'var(--l-review)', pulse: true },
+      testing: { label: 'Testing', color: 'var(--l-test)', pulse: true },
+      advising: { label: 'Advising', color: 'var(--accent)', pulse: true },
+      assigned: { label: 'Assigned', color: 'var(--l-doing)' },
+      blocked: { label: 'Blocked', color: 'var(--danger)' },
+      idle: { label: 'Idle', color: 'var(--faint)' },
+      released: { label: 'Released', color: 'var(--line-strong)' }
+    };
+    const stateRank = { active: 0, blocked: 1, working: 2, reviewing: 3, testing: 4, advising: 5, assigned: 6, idle: 7, released: 8 };
+    const groupRank = { orc: 0, disc: 1, des: 2, build: 3, qual: 4, ops: 5, docs: 6 };
+    const decorate = (a) => {
+      const st = STATUS[a.status] || STATUS.idle;
+      const t = a.task ? byId[a.task] : null;
+      let doing = '';
+      if (a.key === 'orc') doing = P.closed ? 'Project closed' : 'Running the project · ' + tasks.filter((x) => x.lane !== 'done').length + ' open tasks';
+      else if (a.status === 'released') doing = 'Released ' + hm(a.released) + (a.reason ? ' · hired for ' + a.reason : '');
+      else if (t) doing = (a.status === 'blocked' ? 'Blocked on #' : '#') + t.id + ' ' + t.title;
+      else doing = a.reason ? 'Idle · hired for ' + a.reason : 'Idle';
+      const tier = a.model ? a.model + (a.effort ? ' · ' + a.effort : '') : '';
+      return Object.assign({}, a, {
+        mono: monoOf(a.id), doing: doing, statusLabel: st.label,
+        label: a.id + ' · ' + a.role + ' · ' + st.label + (t ? ' · #' + t.id : '') + (tier ? ' · ' + tier : ''),
+        pressed: s.agent === a.id, dot: st.color, dotCls: st.pulse ? 'pulse' : '',
+        hasTask: !!t && a.key !== 'orc', opacity: a.status === 'released' ? '0.6' : '1',
+        tier: tier, hasTier: !!tier, tierWhy: a.why || '', escalatedTier: !!a.why,
+        hiredText: a.key === 'orc' ? 'started ' + hm(a.hiredAt) : (a.hires > 1 ? 're-hired ' : 'hired ') + hm(a.hiredAt),
+        pick: () => this.setState({ agent: s.agent === a.id ? null : a.id, drawer: null }),
+        openTask: open(a.task)
+      });
+    };
+    const all = agentList.map(decorate);
+    const active = all.filter((a) => a.status !== 'released');
+    const sorted = active.slice().sort((a, b) => (stateRank[a.status] - stateRank[b.status]) || (groupRank[a.key] - groupRank[b.key]) || a.id.localeCompare(b.id));
+    const rail = sorted.slice(0, railSize);
+    const busy = active.filter((a) => ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1).length;
+    const rq = s.rosterQuery.trim().toLowerCase().replace(/^#/, '');
+    const rMatch = (a) => !rq || (a.id + ' ' + a.role + ' ' + a.statusLabel + ' ' + a.doing + ' ' + (a.model || '')).toLowerCase().indexOf(rq) !== -1;
+    const GROUPS = [['orc', 'Orchestrator'], ['disc', 'Discovery & product'], ['des', 'Design'], ['build', 'Build'], ['qual', 'Quality'], ['ops', 'Release & operations'], ['docs', 'Documentation & go-to-market']];
+    const rosterGroups = GROUPS.map((g) => {
+      const list = active.filter((a) => a.key === g[0] && rMatch(a)).sort((a, b) => a.id.localeCompare(b.id));
+      const b = list.filter((a) => ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1).length;
+      return { key: g[0], label: g[1], color: 'var(--ag-' + g[0] + ')', agents: list, summary: list.length + (g[0] === 'orc' ? '' : ' · ' + b + ' busy') };
+    }).filter((g) => g.agents.length > 0);
+    const rel = all.filter((a) => a.status === 'released' && rMatch(a));
+    if (rel.length) rosterGroups.push({ key: 'rel', label: 'Released', color: 'var(--line-strong)', agents: rel, summary: String(rel.length) });
+    const statusStats = ['working', 'reviewing', 'testing', 'advising', 'blocked', 'idle'].map((k) => ({ label: STATUS[k].label, color: STATUS[k].color, n: active.filter((a) => a.status === k || (k === 'idle' && a.status === 'assigned')).length })).filter((x) => x.n > 0);
+
+    // Decisions (with the advice that fed them)
+    const decView = (e) => {
+      const a = sid(e.actor); const d = e.data || {};
+      return {
+        actor: a, mono: monoOf(a), key: keyOf(a), time: fmt(e.ts), summary: e.summary,
+        task: e.task, hasTask: !!e.task, isProject: !e.task, openTask: e.task ? open(+e.task) : null,
+        why: d.why || '', hasWhy: !!d.why, options: d.options || [], hasOptions: !!(d.options && d.options.length),
+        advisors: (d.advised_by || []).map((x) => ({ id: sid(x), key: keyOf(sid(x)) })), hasAdvisors: !!(d.advised_by && d.advised_by.length),
+        resolvesText: d.resolves ? 'resolves ' + d.resolves : '', hasResolves: !!d.resolves,
+        advice: (e._advice || []).map((x) => ({ who: x.to, key: keyOf(x.to), mono: monoOf(x.to), q: x.req ? (x.req.data || {}).question || '' : '', hasQ: !!(x.req && (x.req.data || {}).question), a: (x.ans.data || {}).answer || x.ans.summary, time: hm(x.ans.ts) })),
+        hasAdvice: !!(e._advice && e._advice.length)
+      };
+    };
+    const decAll = M.decisions.slice().reverse();
+    const decisionScopes = [
+      { k: 'all', label: 'All', n: decAll.length },
+      { k: 'project', label: 'Project', n: decAll.filter((e) => !e.task).length },
+      { k: 'task', label: 'Tasks', n: decAll.filter((e) => !!e.task).length },
+      { k: 'advised', label: 'With advice', n: decAll.filter((e) => e._advice && e._advice.length).length }
+    ].map((x) => Object.assign(x, { on: s.decisionScope === x.k, pick: () => this.setState({ decisionScope: x.k }) }));
+    const decisionList = decAll.filter((e) => s.decisionScope === 'all' || (s.decisionScope === 'project' ? !e.task : (s.decisionScope === 'task' ? !!e.task : (e._advice && e._advice.length)))).map(decView);
+
+    // Selected task
+    let sel = null;
+    const t = s.sel != null ? byId[s.sel] : null;
+    if (t) {
+      const tq = hasTasqx ? t.tq : null;
+      const base = { isAgent: false, isUrg: false, isTags: false, isRefs: false, isText: false, hasSub: false, fromTasqx: false, font: 'inherit', color: 'inherit', sub: '' };
+      const row = (label, extra) => Object.assign({}, base, { label: label }, extra);
+      const text = (label, v, extra) => row(label, Object.assign({ isText: true, value: v }, extra || {}));
+      const none = (label, v) => text(label, v || 'none', { color: 'var(--faint)' });
+      const agentRow = (label, id, empty) => id ? row(label, { isAgent: true, isText: true, value: id, agentKey: keyOf(id), agentMono: monoOf(id), font: 'var(--mono)', hasSub: !!(AG[id] && AG[id].model), sub: AG[id] && AG[id].model ? AG[id].model : '' }) : none(label, empty);
+      const refs = (label, list) => list && list.length ? row(label, { isRefs: true, refs: list.map((n) => ({ id: n, open: open(n) })) }) : none(label);
+      const meta = [];
+      meta.push(text('milestone', t.milestone || '—', { font: 'var(--mono)', hasSub: !!t.role, sub: t.role || '' }));
+      if (tq) {
+        meta.push(row('urgency', { isUrg: true, fromTasqx: true, prio: tq.priority, prioColor: prioColor(tq.priority), value: tq.urgency.toFixed(1), pct: urgPct(tq.urgency), color: urgColor(tq.urgency) }));
+        meta.push(row('tags', { isTags: true, fromTasqx: true, tags: tq.tags }));
+        meta.push(text('estimate', tq.estimate, { font: 'var(--mono)', fromTasqx: true, hasSub: true, sub: 'tracked ' + tq.tracked }));
+        meta.push(tq.due ? text('due', tq.due, { font: 'var(--mono)', fromTasqx: true, color: 'var(--danger)', hasSub: true, sub: 'overdue' }) : none('due'));
+      }
+      meta.push(agentRow('builder', t.dev, 'Unassigned'));
+      meta.push(agentRow('reviewer', t.reviewer, 'Not yet'));
+      meta.push(agentRow('tester', t.tester, 'Not yet'));
+      meta.push(refs('depends on', t.dependsOn));
+      meta.push(refs('blocks', blocksOf(t)));
+      meta.push(text('created', hm(t.created), { font: 'var(--mono)', hasSub: true, sub: 'by ' + (t.createdBy || 'ORC-01') }));
+      meta.push(text('updated', fmt(t.updated), { font: 'var(--mono)' }));
+      if (t.mergedCommit) meta.push(text('on main', t.mergedCommit, { font: 'var(--mono)', color: 'var(--l-done)' }));
+      if (t.reviewFails || t.testFails) meta.push(text('rework', (t.reviewFails + t.testFails) + '×', { font: 'var(--mono)', color: 'var(--warn)', hasSub: true, sub: t.reviewFails ? 'failed review' : 'failed test' }));
+
+      const relations = [];
+      t.dependsOn.forEach((n) => relations.push({ label: 'Depends on', id: n }));
+      blocksOf(t).forEach((n) => relations.push({ label: 'Blocks', id: n }));
+      const rels = relations.filter((r) => byId[r.id]).map((r) => Object.assign(r, { title: byId[r.id].title, lane: byId[r.id].lane, laneLabel: laneLabel[byId[r.id].lane], open: open(r.id) }));
+
+      const cs = { unrecorded: { color: 'var(--line-strong)', fill: 'transparent', tc: 'var(--faint)' }, open: { color: 'var(--line-strong)', fill: 'transparent', tc: 'var(--faint)' }, pass: { color: 'var(--l-done)', fill: 'var(--l-done)', tc: 'var(--faint)' }, fail: { color: 'var(--danger)', fill: 'var(--danger)', tc: 'var(--danger)' } };
+      const results = t.events.filter((e) => /^(review|test)_(pass|fail)$/.test(e.type));
+      const checks = t.checks.map((body, i) => {
+        const k = String(i + 1);
+        const st = t.checkState[k] || (t.lane === 'done' ? 'unrecorded' : 'open');
+        const last = results.filter((e) => e.data && e.data.checks && e.data.checks[k]).pop();
+        return { n: i + 1, body: body, state: st, passed: st === 'pass', failed: st === 'fail', color: cs[st].color, fill: cs[st].fill, textColor: cs[st].tc, stateText: st === 'open' ? 'open' : (st === 'unrecorded' ? 'no result recorded' : st + (last ? ' · ' + sid(last.actor) + ' · ' + last.type.split('_')[0] : '')) };
+      });
+      const pN = checks.filter((c) => c.passed).length; const fN = checks.filter((c) => c.failed).length;
+      const sevColor = (sv) => ['blocker', 'critical', 'high', 'major'].indexOf(sv) !== -1 ? 'var(--danger)' : (['minor', 'medium', 'low'].indexOf(sv) !== -1 ? 'var(--warn)' : 'var(--muted)');
+      const findings = t.findings.map((f) => ({ sev: f.sev, what: f.what, where: f.where, hasWhere: !!f.where, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
+      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)' };
+      const events = t.events.slice().reverse().map((e) => {
+        const a = sid(e.actor); const d = e.data || {};
+        const rest = Object.assign({}, d); delete rest.text; delete rest.to; delete rest.artifacts;
+        return {
+          actor: a, full: e.actor, mono: monoOf(a), key: keyOf(a), type: e.type, typeColor: TYPE_COLOR[e.type] || 'var(--accent)',
+          time: fmt(e.ts), summary: e.summary, hasTo: !!d.to, to: d.to ? sid(d.to) : '',
+          hasText: !!(d.text || d.answer || d.question), text: d.text || d.answer || d.question || '', hasData: Object.keys(rest).length > 0, json: JSON.stringify(rest, null, 2),
+          shots: imgsOf(t).map((a, i) => ({ a: a, i: i })).filter((x) => x.a.ev === e).map((x) => ({ src: Component.src(x.a.path), path: x.a.path, caption: x.a.caption, open: openLb(t.id, x.i) })),
+          hasShots: imgsOf(t).some((a) => a.ev === e)
+        };
+      });
+      const sub = subOf(t);
+      const tEsc = t.escalations.filter((x) => !x.resolved).pop();
+      sel = {
+        id: t.id, title: t.title, lane: t.lane, laneLabel: laneLabel[t.lane],
+        hasState: !!sub, stateLabel: sub ? sub.label : '', stateColor: sub ? sub.color : 'transparent',
+        hasRuling: t.sub === 'needs_ruling' && !!t.ruling,
+        ruling: t.ruling ? { by: t.ruling.by, time: fmt(t.ruling.ts), summary: t.ruling.summary, data: Object.keys(t.ruling.data).map((k) => ({ k: k, v: typeof t.ruling.data[k] === 'string' ? t.ruling.data[k] : JSON.stringify(t.ruling.data[k]) })) } : { data: [] },
+        hasStall: !!t.stalled, stall: t.stalled ? { summary: t.stalled.summary, time: fmt(t.stalled.ts), worker: t.stalled.worker } : {},
+        hasEsc: !!tEsc, esc: tEsc ? { summary: tEsc.e.summary, recommendation: (tEsc.e.data || {}).recommendation || '', time: hm(tEsc.e.ts) } : {},
+        meta: meta, checks: checks,
+        checksSummary: pN + ' of ' + checks.length + ' passed' + (fN ? ' · ' + fN + ' failed' : ''),
+        findings: findings, hasFindings: findings.length > 0,
+        relations: rels, hasRelations: rels.length > 0, noRelations: rels.length === 0,
+        hasDelivery: !!t.delivery, noDelivery: !t.delivery,
+        delivery: t.delivery ? { commit: t.delivery.commit || '', summary: t.delivery.summary, files: t.delivery.files, verified: t.delivery.verified, by: t.delivery.by, time: hm(t.delivery.ts) } : { files: [] },
+        decisions: t.decisions.slice().reverse().map(decView), decisionCount: String(t.decisions.length), noDecisions: t.decisions.length === 0,
+        hasTasqx: !!tq, notes: tq ? tq.annotations.map((a, i) => ({ n: i + 1, body: a.body, time: hm(a.created) })) : [], noteCount: tq ? String(tq.annotations.length) : '',
+        events: events, eventCount: String(events.length),
+        hasShots: imgsOf(t).length > 0, shotCount: imgsOf(t).length,
+        shotGroups: (() => {
+          const groups = [];
+          imgsOf(t).forEach((a, i) => {
+            const st = stageOf(a);
+            let g = groups.filter((x) => x.key === st[0] + a.by + a.type)[0];
+            if (!g) { g = { key: st[0] + a.by + a.type, label: st[0] + (a.type.indexOf('fail') > 0 ? ' · fail' : (a.type.indexOf('pass') > 0 ? ' · pass' : '')), color: st[1], who: a.by + ' · ' + (a.type === 'task_start' ? 'test run in progress' : a.type.replace('_', ' ')), items: [] }; groups.push(g); }
+            g.items.push({ src: Component.src(a.path), path: a.path, caption: a.caption, by: a.by, time: hm(a.ts), open: openLb(t.id, i) });
+          });
+          return groups;
+        })()
+      };
+    }
+
+    // Lightbox
+    let lb = null;
+    if (s.lb && byId[s.lb.task]) {
+      const g = imgsOf(byId[s.lb.task]);
+      if (g.length) {
+        const i = ((s.lb.i % g.length) + g.length) % g.length; const a = g[i]; const st = stageOf(a);
+        lb = {
+          task: s.lb.task, pos: (i + 1) + ' / ' + g.length, caption: a.caption, src: Component.src(a.path), rawPath: a.path, path: '.swarm/' + a.path,
+          by: a.by, type: a.type, time: fmt(a.ts), stage: st[0], stageColor: st[1],
+          prev: openLb(s.lb.task, i - 1), next: openLb(s.lb.task, i + 1),
+          strip: g.map((x, k) => ({ n: k + 1, src: Component.src(x.path), path: x.path, caption: x.caption, current: k === i ? 'true' : 'false', opacity: k === i ? '1' : '0.6', pick: openLb(s.lb.task, k) }))
+        };
+      }
+    }
+
+    const attentionCount = tasks.filter(needsAttention).length;
+    const blockedCount = tasks.filter(isWaiting).length;
+
+    return {
+      theme: theme, isDark: theme === 'dark', isLight: theme === 'light',
+      themeLabel: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+      toggleTheme: () => { const next = theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('swarm-theme', next); } catch (e) {} this.setState({ theme: next }); },
+      project: project, phases: phases,
+      hasEsc: !!esc && s.escHidden !== esc.id, esc: escView, hideEsc: () => this.setState({ escHidden: esc ? esc.id : null }),
+      liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : 'Live')), liveColor: P.closed || this.error || !M.events.length ? 'var(--faint)' : 'var(--live)', liveCls: P.closed || this.error || !M.events.length ? '' : 'pulse',
+      hasNotice: this.error === 'file' || !M.events.length,
+      notice: this.error === 'file' ? 'Open this page through "swarm dashboard": a page opened from a file cannot read .swarm/events.jsonl.' : 'No events yet. Waiting for .swarm/events.jsonl: start the swarm by running "swarm" in the project folder.',
+      lastEventTime: lastTs ? fmt(lastTs) : '—', eventTotal: M.events.length,
+      segs: segs, doneCount: doneCount, totalCount: total, progressLabel: doneCount + ' of ' + total + ' tasks done',
+      decisionTotal: M.decisions.length,
+      activeAgents: active.length, agentWord: active.length === 1 ? 'agent' : 'agents', busyAgents: busy, hireTotal: agentList.reduce((n, a) => n + a.hires, 0),
+      rail: rail, hasOverflow: active.length > rail.length, overflowCount: active.length - rail.length,
+      rosterOpen: s.drawer === 'roster', decisionsOpen: s.drawer === 'decisions',
+      openRoster: () => this.setState({ drawer: 'roster', sel: null }),
+      openDecisions: () => this.setState({ drawer: 'decisions', sel: null }),
+      closeDrawers: () => this.setState({ drawer: null, sel: null, lb: null }),
+      rosterQuery: s.rosterQuery, onRosterQuery: (e) => this.setState({ rosterQuery: e.target.value }),
+      rosterGroups: rosterGroups, rosterEmpty: rosterGroups.length === 0, statusStats: statusStats,
+      decisionScopes: decisionScopes, decisionList: decisionList,
+      tagOptions: [...new Set(tasks.flatMap((t) => (t.tq ? t.tq.tags : [])))].sort(),
+      hasTasqx: hasTasqx, searchPlaceholder: hasTasqx ? 'Search #id, title, +tag, role or commit' : 'Search #id, title, role or commit',
+      query: s.query, onSearch: (e) => this.setState({ query: e.target.value }),
+      milestone: s.milestone, milestoneOn: !!s.milestone, milestoneOptions: milestoneOptions, onMilestone: (e) => this.setState({ milestone: e.target.value }),
+      tag: s.tag, tagOn: !!s.tag, onTag: (e) => this.setState({ tag: e.target.value }),
+      prio: s.prio, prioOn: !!s.prio, onPrio: (e) => this.setState({ prio: e.target.value }),
+      attentionOnly: s.attentionOnly, attentionCount: attentionCount, toggleAttention: () => this.setState({ attentionOnly: !s.attentionOnly }),
+      blockedOnly: s.blockedOnly, blockedCount: blockedCount, toggleBlocked: () => this.setState({ blockedOnly: !s.blockedOnly }),
+      hideDone: s.hideDone, toggleDone: () => this.setState({ hideDone: !s.hideDone }),
+      hasAgentFilter: !!s.agent, agentFilter: s.agent || '', clearAgent: () => this.setState({ agent: null }),
+      anyFilter: filtering || s.hideDone,
+      clearAll: () => this.setState({ query: '', agent: null, tag: '', prio: '', milestone: '', blockedOnly: false, attentionOnly: false, hideDone: false }),
+      shownCount: shown, lanes: lanes,
+      hasLb: !!lb, lb: lb || { strip: [] }, closeLb: () => this.setState({ lb: null }),
+      hasSel: !!sel, sel: sel || { meta: [], checks: [], notes: [], events: [], relations: [], decisions: [], findings: [], ruling: { data: [] }, delivery: { files: [] }, stall: {}, esc: {}, shotGroups: [] },
+      closeSel: () => this.setState({ sel: null, lb: null }),
+      tabOverview: s.tab === 'overview', tabDecisions: s.tab === 'decisions', tabNotes: s.tab === 'notes', tabActivity: s.tab === 'activity',
+      showOverview: () => this.setState({ tab: 'overview' }), showDecisions: () => this.setState({ tab: 'decisions' }),
+      showNotes: () => this.setState({ tab: 'notes' }), showActivity: () => this.setState({ tab: 'activity' })
+    };
+  }
+}
+/* ------------------------------------------------------------------ live data
+ * Poll .swarm/events.jsonl (required) and .swarm/tasqx.json (optional) every 2 s. Re-derive only when a file changed;
+ * the log is append-only, so when the old text is a prefix of the new one only the new tail is parsed. */
+const D = window.SwarmDerive;
+const live = { text: '', events: [], tqText: null, tq: null, tqNext: 0, fails: 0, error: null };
+const app = __boot(Component);
+async function get(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) { const e = new Error(url + ' ' + r.status); e.status = r.status; throw e; }
+  return r.text();
+}
+async function poll() {
+  let changed = false;
+  try {
+    const text = await get('events.jsonl');
+    if (text !== live.text) {
+      const tail = live.text && live.text.endsWith('\n') && text.startsWith(live.text);
+      live.events = tail ? live.events.concat(D.parseJsonl(text.slice(live.text.length))) : D.parseJsonl(text);
+      live.text = text; changed = true;
+    }
+    if (live.error) { live.error = null; changed = true; }
+    live.fails = 0;
+  } catch (e) {
+    live.fails++;
+    // Show the last good state; only say so after 3 misses in a row.
+    const err = location.protocol === 'file:' ? 'file' : (e.status === 404 && !live.text ? 'missing' : (live.fails >= 3 ? 'offline' : live.error));
+    if (err !== live.error) { live.error = err; changed = true; }
+  }
+  // ponytail: a project without tasqx gets a 404 per check, so a miss backs the check off to every 30 s.
+  if (location.protocol !== 'file:' && Date.now() >= live.tqNext) {
+    try {
+      const t = await get('tasqx.json');
+      if (t !== live.tqText) { let doc = null; try { doc = JSON.parse(t); } catch (e) {} live.tqText = t; live.tq = doc ? D.tasqxAdapter(doc) : null; changed = true; }
+    } catch (e) {
+      live.tqNext = Date.now() + 30000;
+      if (live.tqText !== null) { live.tqText = null; live.tq = null; changed = true; }
+    }
+  }
+  if (changed) app.load(live);
+}
+(async function loop() { await poll(); setTimeout(loop, 2000); })();
+
+/* --------------------------------------------------------------- keyboard
+ * Esc closes the top-most overlay (lightbox, then drawer); arrows move through the lightbox; Tab stays inside it. */
+document.addEventListener('keydown', (e) => {
+  const s = app.state;
+  if (e.key === 'Escape') {
+    if (s.lb) app.setState({ lb: null });
+    else if (s.sel != null || s.drawer) app.setState({ sel: null, drawer: null });
+    else return;
+    e.preventDefault(); return;
+  }
+  if (!s.lb) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); app.setState({ lb: { task: s.lb.task, i: s.lb.i + (e.key === 'ArrowLeft' ? -1 : 1) } }); return; }
+  if (e.key === 'Tab') {
+    const box = document.querySelector('[aria-modal="true"]'); if (!box) return;
+    const f = [...box.querySelectorAll('button, a[href]')].filter((x) => !x.disabled && x.tabIndex !== -1);
+    if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
+  }
+});
+
+/* ------------------------------------------- broken or refused images
+ * An image that fails to load (or a path that was refused) becomes a neutral placeholder with its caption and path. */
+function placeholders() {
+  document.querySelectorAll('#app img').forEach((img) => {
+    const swap = () => {
+      if (!img.isConnected || img.dataset.swapped) return; img.dataset.swapped = '1';
+      const box = document.createElement('div'); box.className = 'img-missing'; box.setAttribute('style', img.getAttribute('style') || '');
+      const cap = document.createElement('span'); cap.textContent = img.dataset.caption || img.alt || 'Image not available';
+      const p = document.createElement('span'); p.className = 'img-path'; p.textContent = img.dataset.path ? '.swarm/' + img.dataset.path : 'not loaded';
+      box.append(cap, p); img.replaceWith(box);
+    };
+    if (!img.getAttribute('src') || (img.complete && img.naturalWidth === 0)) swap(); else img.addEventListener('error', swap, { once: true });
+  });
+}
+window.addEventListener('sw-render', placeholders);
+placeholders();
+
+</script>
+</body>
+</html>
