@@ -298,8 +298,9 @@ swarm/
 │   ├── roles/           per-role add-ons: method, quality bar and <role_tools>
 │   └── roster.md        the 33 roles ORC-01 can hire
 ├── dashboard.html       live view (linked into each project's .swarm/), one file with no build step
-├── fonts/               the dashboard's two webfonts (OFL), linked next to it
-├── assets/logo/         Swarm logo: adaptive, light- and dark-surface SVGs, PNG fallbacks, icon
+├── assets/
+│   ├── fonts/           the dashboard's two webfonts (OFL)
+│   └── logo/            Swarm logo: adaptive, light- and dark-surface SVGs, PNG fallbacks, icon
 ├── test/                derivation tests for the dashboard: node --test test/
 └── README.md
 
@@ -308,7 +309,7 @@ swarm/
 ├── artifacts/<task>/    screenshots and other evidence the workers attach to events
 ├── tasqx.json           tasqx export of the project, refreshed by `swarm dashboard`
 ├── dashboard.html       link back to the kit
-└── fonts/               link back to the kit
+└── assets/              link back to the kit's assets (fonts)
 ```
 
 ## Known limits

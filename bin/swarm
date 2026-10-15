@@ -4,7 +4,7 @@ set -e
 kit=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 # Session prefix keeps swarms in different projects apart: wordcount-ORC-01, wordcount-DEV-01, ...
 prefix=${SWARM_PREFIX:-$(basename "$PWD" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//')}
-link_dashboard() { mkdir -p .swarm && ln -sf "$kit/dashboard.html" .swarm/dashboard.html && ln -sfn "$kit/fonts" .swarm/fonts; }
+link_dashboard() { mkdir -p .swarm && ln -sf "$kit/dashboard.html" .swarm/dashboard.html && ln -sfn "$kit/assets" .swarm/assets; [ -L .swarm/fonts ] && rm .swarm/fonts; true; }
 # Role code from a session name: FED-02 and wordcount-FED-02 both give FED.
 role_of() { r=${1%-[0-9]*}; echo "${r##*-}"; }
 # Flags that give a session only the kit's plugins: none of the user's plugins, skills, CLAUDE.md, hooks or
