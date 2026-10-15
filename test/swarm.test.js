@@ -122,3 +122,13 @@ test('start refuses a prefix whose tasqx project is archived from an earlier run
   assert.match(r.stderr, /tasqx project oldrun is archived from an earlier run/);
   assert.ok(!fs.existsSync(path.join(dir, '.git')), 'refused before touching the folder');
 });
+
+test('every hire trusts the folder again, after another process dropped it', () => {
+  const home = tmp(), dir = tmp();
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ projects: { [fs.realpathSync(dir)]: { hasTrustDialogAccepted: false } } }));
+  const r = run(['worker-flags', 'DEV-01'], { cwd: dir, env: env(tmp(), { HOME: home, SWARM_MEM_FREE: '50' }) });
+  assert.equal(r.status, 0, r.stderr);
+  const p = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8')).projects[fs.realpathSync(dir)];
+  assert.equal(p.hasTrustDialogAccepted, true);
+  assert.deepEqual(p.enabledMcpServers, ['computer-use']);
+});

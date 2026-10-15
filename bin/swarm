@@ -326,7 +326,7 @@ case "${1:-start}" in
                  sid=$(claude agents --json --all | jq -r --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last | .sessionId // empty')
                  [ -n "$sid" ] || { echo "swarm: no earlier session named $name: hire it instead" >&2; exit 1; }
                  why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: wake refused: $why" >&2; exit 1; }
-                 exec claude --bg --resume "$sid" "$3" ;;
+                 prepare_project; exec claude --bg --resume "$sid" "$3" ;;
   verify)        # After (or during) a run: the log against tasqx, git and .swarm/artifacts, through the dashboard's own rules.
                  command -v tasqx >/dev/null && tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1 || true
                  exec node "$kit/test/verify-run.js" . ;;
@@ -334,7 +334,8 @@ case "${1:-start}" in
                  # A refused hire prints an option claude does not know, so the $(...) in ORC-01's hire command fails the
                  # start instead of starting a session with no flags, which would load the user's whole personal setup.
                  why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: hire refused: $why" >&2; echo "--refused-by-swarm"; exit 1; }
-                 worker_flags "$2" ;;
+                 # Trust the folder again on every hire: another Claude process can write ~/.claude.json back without it.
+                 prepare_project; worker_flags "$2" ;;
   install)       # Install the marketplace plugins plugins/manifest names. A plugin you did not have stays disabled for your own
                  # sessions: workers switch it on per session. Also fetches the pinned MCP packages once, so hires start fast.
                  jq -e '."anthropic-agent-skills"' ~/.claude/plugins/known_marketplaces.json >/dev/null 2>&1 || claude plugin marketplace add anthropics/skills
