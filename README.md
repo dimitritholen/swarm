@@ -58,6 +58,14 @@ swarm "Project: a CLI that counts words in a file. Go."   # starts my-idea-ORC-0
 
 Or run `swarm` on its own and type the idea at ORC-01's prompt. Run it from the project's folder, never from the kit folder, or the swarm builds inside the kit.
 
+`swarm` works from any folder once it is linked (see Install). The folder you run it in is the project. It never picks or creates one itself:
+- **Git:** a folder that is not yet a repo with a commit gets `git init` and an empty `init` commit, because workers need worktrees.
+- **`.swarm/`:** holds the event log, the artifacts and the dashboard link. `.git/info/exclude` keeps it out of git.
+- **Prefix:** the folder name becomes the prefix of every session (`my-idea-ORC-01`, `my-idea-DEV-01`, …) and the name of the tasqx project. `SWARM_PREFIX=<name>` overrides it.
+- **Trust and computer use:** the folder is marked trusted in `~/.claude.json`, with computer use switched on for it.
+
+Run it in your home folder by mistake and your home folder becomes the project, prefixed with your user name. Always `cd` into the project first.
+
 In a second terminal, start the dashboard:
 
 ```sh
