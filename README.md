@@ -87,7 +87,9 @@ In nodeterm, add a **Browser** node and point it at that URL.
 | `swarm roster` | Prints the roster, without the roles switched off for this project |
 | `swarm roles [on\|off ROLE... \| preset small\|all] [--global]` | Shows or switches which roles this project (or, with `--global`, every project) may hire. A switched-off role is left out of `swarm roster` and its hire is refused. PLN, QA and TST, and the last builder, stay on. `small` keeps PRD, PLN, ARC, DEV, FED, REV, QA and TST. |
 | `swarm plugins [ROLE]` / `swarm plugins add\|rm ROLE\|shared ENTRY [--global]` | Shows each role's plugins, or adds or removes one for this project (`.swarm/manifest`) or, with `--global`, in `plugins/manifest`. An entry is a folder in `plugins/`, a marketplace id, `playwright` or `computer-use`. |
-| `swarm config [max-agents N]` | Machine-wide settings in `~/.config/swarm/config`. `max-agents` caps the workers running on this machine across all projects (ORC-01 aside); a hire or wake beyond it is refused until one ends. 0 means no limit. |
+| `swarm config [KEY N]` | Machine-wide settings in `~/.config/swarm/config`, and the memory free right now. `max-agents` caps the workers running on this machine across all projects (ORC-01 aside); a hire or wake beyond it is refused until one ends (0, the default, means no limit). `min-free-mem` (default 20) refuses a hire or wake while less than that percentage of memory is free. `pause-free-mem` (default 10) is where the guard starts pausing swarms. `playwright-slots` (default 2) is how many `swarm pw` runs go at once (0 means no limit). |
+| `swarm pw <command...>` | Runs a browser test suite (`swarm pw npx playwright test`) in one of the machine's `playwright-slots`, waiting for a free one. Workers run every browser suite through it. A slot is held exactly as long as the command runs, so a crashed run never blocks one. |
+| `swarm guard` | The memory guard, started by `swarm start`, one per machine. Every 20 seconds: when memory drops under `pause-free-mem` while two or more swarms run, it pauses the newest swarm whole (ORC-01, workers and their child processes, with SIGSTOP), one swarm at a time. Once memory is back at `min-free-mem` it resumes the last one it paused. It never pauses the last running swarm, so with enough memory, or a single swarm, it does nothing. It logs `pause` and `resume` to the swarm's log, and the dashboard shows a Paused banner. It stops a minute after the last swarm ends, and resumes everything it paused when it stops. |
 | `swarm worker-prompt [SESSION]` | Prints the shared worker prompt, plus that role's add-on if it has one |
 | `swarm worker-flags SESSION` | Prints the flags that give a session its tools: isolation, the shared MCP servers and the role's plugins. Refuses a switched-off role or a hire beyond `max-agents`, with a reason on stderr and an option that makes `claude` fail, so the hire never starts without its flags. |
 | `swarm wake SESSION "<message>"` | Resumes a worker whose background session has ended, under the same session id and with its context, and hands it the message. ORC-01 uses it instead of hiring again. |
@@ -234,6 +236,7 @@ Each project gets `.swarm/events.jsonl`, append-only, one JSON event per line. E
 |------|-------|
 | ORC-01 | `project_start` `project_close` `phase` `hire` `release` `task_create` `assign` `reassign` `decision` `advice_request` `message` `review_assign` `test_assign` `task_complete` `escalate` `stall` |
 | Workers | `task_start` `delivered` `merged` `blocked` `review_pass` `review_fail` `test_pass` `test_fail` `accept` `reject` `advice` `decision` `message` |
+| `swarm` (the memory guard) | `pause` `resume` |
 
 Any event can carry `"artifacts":[{"path":"artifacts/<task>/<file>","caption":"…","kind":"screenshot"}]`. Workers save the files under `.swarm/artifacts/`, and the dashboard shows images as thumbnails on the task.
 
@@ -332,8 +335,10 @@ swarm/
 - Timestamps are to the second. Events within the same second are ordered by their position in the file.
 - Very long log lines (about 4KB and up) written by two agents at the same instant could interleave.
 - Computer use is switched on per folder in `~/.claude.json`. A Claude session that is running at that moment can write the file back without it. `swarm start` sets it again on every start.
+- Every session costs memory: three swarms side by side ran 14 sessions plus builds and browsers. The memory gate and the guard keep a machine usable, but a paused swarm waits. On a small machine, run swarms one after another, or set `swarm config max-agents`.
+- The guard stops sessions with SIGSTOP. If the guard is killed with `kill -9`, it cannot resume them: `swarm config` lists the paused swarms, and `swarm guard` started again resumes them once memory allows.
 - Many workers starting at once can trip over npx's shared cache. `swarm install` pre-fetches the pinned MCP packages. If a server still fails, clear its folder in `~/.npm/_npx`.
 - Language servers (LSP) are not set up, because none are installed here. To add them, install the binary (for example `typescript-language-server`), then add `typescript-lsp@claude-plugins-official` to a role in `plugins/manifest`.
-- A background worker session ends about two minutes after its last reply, and a message sent to an ended session is lost. ORC-01 checks `ListAgents` first and wakes an ended worker with `swarm wake`, which keeps its context.
+- A background worker session ends about two minutes after its last reply, and a message sent to an ended session is lost. ORC-01 checks `ListAgents` first and wakes an ended worker with `swarm wake`, which keeps its context. With `SWARM_BG=1` the same holds for ORC-01: a worker that finds it gone wakes it with `swarm wake ORC-01 "<message>"`.
 - tasqx runs one clock at a time by default, and every worker shares the same store, so a worker's timer start is refused while another session's clock runs. WORKER.md tells workers to pass `keep: true` then.
 - Plugin paths and the kit path must not contain spaces, because `$(swarm worker-flags …)` is split on whitespace.

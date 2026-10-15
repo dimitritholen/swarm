@@ -180,6 +180,14 @@ details>summary:hover{color:var(--accent)}
     <section aria-label="Notice" style="padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 13.5px; color: var(--muted)">{{notice}}</section>
   </template>
 
+  <!-- ===== Swarm paused banner (the memory guard) ===== -->
+  <template data-k="if" value="{{project.isPaused}}" hint-placeholder-val="{{ false }}">
+    <section aria-label="Swarm paused" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warn) 9%, var(--bg))">
+      <span class="badge" style="color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); font-weight: 600">Paused {{project.pausedTime}}</span>
+      <span style="font-size: 13.5px; font-weight: 500">{{project.pausedSummary}}</span>
+    </section>
+  </template>
+
   <!-- ===== Project closed banner ===== -->
   <template data-k="if" value="{{project.isClosed}}" hint-placeholder-val="{{ false }}">
     <section aria-label="Project closed" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--l-done) 9%, var(--bg))">
@@ -943,7 +951,7 @@ const Component = {
     const ROLES = Component.roles();
     const shortId = (a) => { const m = /([A-Z][A-Z0-9]*-\d+)$/.exec(a || ''); return m ? m[1] : (a || ''); };
     const codeOf = (id) => id.split('-')[0];
-    const project = { name: '', goal: '', phase: null, phases: [], closed: null, started: null };
+    const project = { name: '', goal: '', phase: null, phases: [], closed: null, paused: null, started: null };
     const agents = {}; const tasks = {}; const decisions = []; const advice = []; const escalations = [];
     const agent = (full, ts) => {
       const id = shortId(full);
@@ -964,7 +972,8 @@ const Component = {
     for (const e of events) {
       const d = e.data || {};
       if (!project.name) { const m = /^(.*)-[A-Z][A-Z0-9]*-\d+$/.exec(e.actor || ''); if (m) project.name = m[1]; }
-      const actor = agent(e.actor, e.ts); actor.last = e.ts;
+      // The kit itself (actor `swarm`, the memory guard) is not a team member.
+      const actor = /[A-Z][A-Z0-9]*-\d+$/.test(e.actor || '') ? agent(e.actor, e.ts) : {}; actor.last = e.ts;
       const t = e.task != null ? task(e.task) : null;
       if (t) { t.events.push(e); t.updated = e.ts; if (t.stalled && shortId(e.actor) !== 'ORC-01') t.stalled = null; }
       if (t && Array.isArray(d.artifacts)) d.artifacts.forEach((a) => { if (a && a.path) t.artifacts.push({ path: a.path, caption: a.caption || a.path.split('/').pop(), kind: a.kind || 'file', by: shortId(e.actor), type: e.type, ts: e.ts, ev: e }); });
@@ -972,6 +981,8 @@ const Component = {
         case 'project_start': project.goal = d.goal || e.summary; project.started = e.ts; project.closed = null; break;
         case 'phase': project.phase = d.phase; project.closed = null; project.phases.push({ phase: d.phase, ts: e.ts, label: e.summary }); break;
         case 'project_close': project.closed = Object.assign({ ts: e.ts, summary: e.summary }, d); break;
+        case 'pause': project.paused = { ts: e.ts, summary: e.summary }; break;
+        case 'resume': project.paused = null; break;
         case 'decision':
           decisions.push(e); if (t) t.decisions.push(e);
           if (d.resolves) escalations.forEach((x) => { if (x.id === d.resolves) x.resolved = e; });
@@ -1401,6 +1412,7 @@ class Component extends DCLogic {
     const lastTs = M.events.length ? M.events[M.events.length - 1].ts : null;
     const project = {
       name: P.name, goal: P.goal, isClosed: !!P.closed,
+      isPaused: !!P.paused && !P.closed, pausedTime: P.paused ? hm(P.paused.ts) : '', pausedSummary: P.paused ? P.paused.summary : '',
       closedTime: P.closed ? hm(P.closed.ts) : '', closedSummary: P.closed ? P.closed.summary : '',
       cut: P.closed ? P.closed.cut || [] : [], risks: P.closed ? P.closed.risks || [] : [],
       hasCut: !!(P.closed && P.closed.cut && P.closed.cut.length), hasRisks: !!(P.closed && P.closed.risks && P.closed.risks.length)
@@ -1538,7 +1550,7 @@ class Component extends DCLogic {
       const pN = checks.filter((c) => c.passed).length; const fN = checks.filter((c) => c.failed).length;
       const sevColor = (sv) => ['blocker', 'critical', 'high', 'major'].indexOf(sv) !== -1 ? 'var(--danger)' : (['minor', 'medium', 'low'].indexOf(sv) !== -1 ? 'var(--warn)' : 'var(--muted)');
       const findings = t.findings.map((f) => ({ sev: f.sev, isUx: f.kind === 'ux', what: f.what, where: f.where, hasWhere: !!f.where, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
-      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
+      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', pause: 'var(--warn)', resume: 'var(--l-done)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
       const events = t.events.slice().reverse().map((e) => {
         const a = sid(e.actor); const d = e.data || {};
         const rest = Object.assign({}, d); delete rest.text; delete rest.to; delete rest.artifacts;

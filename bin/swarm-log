@@ -10,6 +10,11 @@ if [ -z "$SWARM_LOG" ]; then
   [ -d "$d/.swarm" ] || { d=$PWD; mkdir -p .swarm; }
   SWARM_LOG=$d/.swarm/events.jsonl
 fi
+# An actor written without its project prefix (ORC-01) gets it, the same way bin/swarm derives it from the folder name.
+case $1 in
+  *-*-*|*[!A-Z0-9-]*) actor=$1 ;;
+  *) actor=${SWARM_PREFIX:-$(basename "$(dirname "$(dirname "$SWARM_LOG")")" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//')}-$1 ;;
+esac
 # Events the dashboard builds state from must carry their key fields; refuse them otherwise, so the agent fixes the call.
 case $2 in
   task_create) need='.title or (.checks | length > 0)' ;;
@@ -21,7 +26,7 @@ esac
 if [ -n "$need" ] && ! printf '%s' "${5:-null}" | jq -e "($need) // false | if type == \"string\" then length > 0 else . end" >/dev/null 2>&1; then
   echo "swarm-log: a $2 event needs $need in its JSON data, for example: swarm-log $1 $2 ${3} \"$4\" '{…}'" >&2; exit 2
 fi
-jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg actor "$1" --arg type "$2" \
+jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg actor "$actor" --arg type "$2" \
   --arg task "$3" --arg summary "$4" --argjson data "${5:-null}" \
   '{ts:$ts, actor:$actor, type:$type, task:(if $task=="-" then null else $task end), summary:$summary, data:($data // {})}' \
   >> "$SWARM_LOG"

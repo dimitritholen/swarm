@@ -1,0 +1,114 @@
+// Run: node --test test/   (Node 18+, no dependencies)
+// The kit's resource limits on real processes: the memory gate on hires, the browser slots of `swarm pw`, the guard
+// that pauses a whole swarm, and swarm-log's actor prefix. SWARM_MEM_FREE and SWARM_AGENTS stand in for the machine.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, spawnSync, execFileSync } = require('child_process');
+const kit = path.join(__dirname, '..');
+const swarm = path.join(kit, 'bin/swarm');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-test-'));
+const env = (cfg, extra) => Object.assign({}, process.env, { XDG_CONFIG_HOME: cfg, NO_COLOR: '1' }, extra);
+const run = (args, opts) => spawnSync(swarm, args, Object.assign({ encoding: 'utf8' }, opts));
+const state = (pid) => execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()[0];
+
+test('hire refused under min-free-mem, allowed above it', () => {
+  const cfg = tmp(), dir = tmp();
+  const low = run(['worker-flags', 'DEV-01'], { cwd: dir, env: env(cfg, { SWARM_MEM_FREE: '5' }) });
+  assert.match(low.stdout, /--refused-by-swarm/);
+  assert.match(low.stderr, /low on memory, 5% free \(swarm config min-free-mem 20\)/);
+  const ok = run(['worker-flags', 'DEV-01'], { cwd: dir, env: env(cfg, { SWARM_MEM_FREE: '50' }) });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /--mcp-config/);
+  const orc = run(['worker-flags', 'ORC-01'], { cwd: dir, env: env(cfg, { SWARM_MEM_FREE: '5' }) });
+  assert.doesNotMatch(orc.stdout, /--refused-by-swarm/, 'ORC-01 can always be woken');
+});
+
+test('swarm pw: one slot runs one command at a time, and a killed holder frees its slot', async () => {
+  const cfg = tmp();
+  fs.mkdirSync(path.join(cfg, 'swarm')); fs.writeFileSync(path.join(cfg, 'swarm/config'), 'playwright-slots 1\n');
+  const first = spawn(swarm, ['pw', 'sleep', '30'], { env: env(cfg), stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 800));
+  const t0 = Date.now(); let err = '';
+  const second = spawn(swarm, ['pw', 'true'], { env: env(cfg) });
+  second.stderr.on('data', (b) => { err += b; });
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(second.exitCode, null, 'second waits while the slot is held');
+  assert.match(err, /all 1 playwright slots are busy/);
+  first.kill('SIGKILL');
+  const code = await new Promise((r) => second.on('exit', r));
+  assert.equal(code, 0);
+  assert.ok(Date.now() - t0 >= 2500);
+});
+
+test('guard: pauses the newest swarm whole while another runs, never the last one, resumes it later', () => {
+  const cfg = tmp(), a = tmp(), b = tmp();
+  for (const d of [a, b]) fs.mkdirSync(path.join(d, '.swarm'));
+  const sleeper = () => spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' });
+  const pa = sleeper(), pb = sleeper(), pbw = sleeper();
+  try {
+    const agents = path.join(cfg, 'agents.json');
+    fs.writeFileSync(agents, JSON.stringify([
+      { name: 'a-ORC-01', pid: pa.pid, cwd: a, startedAt: 1 },
+      { name: 'b-ORC-01', pid: pb.pid, cwd: b, startedAt: 2 },
+      { name: 'b-DEV-01', pid: pbw.pid, cwd: path.join(b, 'wt'), startedAt: 3 },
+      { name: 'b-x-DEV-01', pid: pa.pid, cwd: a, startedAt: 4 },
+      { name: 'someone-else', pid: 1, cwd: '/', startedAt: 5 }
+    ]));
+    const tick = (free) => run(['guard', 'tick'], { cwd: a, env: env(cfg, { SWARM_MEM_FREE: free, SWARM_AGENTS: agents }) }).stdout.trim();
+    assert.equal(tick('30'), '', 'enough memory: nothing happens');
+    assert.equal(tick('5'), 'pause b');
+    for (const p of [pb, pbw]) assert.equal(state(p.pid), 'T', 'b and its children stopped');
+    const child = execFileSync('pgrep', ['-P', String(pbw.pid)], { encoding: 'utf8' }).trim();
+    assert.equal(state(child), 'T', 'child process stopped too');
+    assert.notEqual(state(pa.pid), 'T', 'a keeps running');
+    assert.equal(tick('5'), '', 'the last running swarm is never paused');
+    assert.equal(tick('15'), '', 'between the thresholds: stays paused');
+    assert.equal(tick('25'), 'resume b');
+    for (const p of [pb, pbw]) assert.notEqual(state(p.pid), 'T');
+    const log = fs.readFileSync(path.join(b, '.swarm/events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(log.map((e) => [e.actor, e.type]), [['swarm', 'pause'], ['swarm', 'resume']]);
+    assert.equal(fs.readFileSync(path.join(cfg, 'swarm/paused'), 'utf8'), '');
+  } finally { for (const p of [pa, pb, pbw]) { try { process.kill(p.pid, 'SIGCONT'); p.kill('SIGKILL'); } catch (e) {} } }
+});
+
+test('swarm-log prefixes an unprefixed actor and leaves the rest alone', () => {
+  const dir = path.join(tmp(), 'my_proj'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true });
+  const log = path.join(dir, '.swarm/events.jsonl');
+  for (const actor of ['ORC-01', 'my-proj-DEV-01', 'swarm']) execFileSync(path.join(kit, 'bin/swarm-log'), [actor, 'phase', '-', 'x'], { env: Object.assign({}, process.env, { SWARM_LOG: log, SWARM_PREFIX: '' }) });
+  const actors = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l).actor);
+  assert.deepEqual(actors, ['my-proj-ORC-01', 'my-proj-DEV-01', 'swarm']);
+});
+
+test('dashboard: a pause shows until its resume, and `swarm` is not a team member', () => {
+  const page = fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8');
+  const block = page.split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0];
+  const ctx = {}; ctx.globalThis = ctx; require('vm').runInNewContext(block, ctx);
+  const ev = (type, actor) => JSON.stringify({ ts: '2026-10-15T20:00:00Z', actor: actor || 'swarm', type, task: null, summary: type, data: {} });
+  const paused = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl([ev('project_start', 'p-ORC-01'), ev('pause')].join('\n')));
+  assert.equal(paused.project.paused.summary, 'pause');
+  assert.ok(!('swarm' in paused.agents));
+  const resumed = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl([ev('pause'), ev('resume')].join('\n')));
+  assert.equal(resumed.project.paused, null);
+});
+
+test('SWARM_BG start retries when another process drops the folder trust, and trusts it again', () => {
+  const home = tmp(), bin = tmp(), dir = path.join(tmp(), 'trusty'); fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(home, '.claude.json'), '{}');
+  // A fake claude: lists no agents; its first --bg answers like Claude Code does when the trust entry is gone.
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+case "$1" in agents) echo '[]'; exit 0 ;; esac
+n=$(cat "${bin}/n" 2>/dev/null || echo 0); echo $((n + 1)) > "${bin}/n"
+[ "$n" -gt 0 ] || { echo 'Workspace not trusted. Run claude once'; exit 1; }
+echo "backgrounded · ok"`, { mode: 0o755 });
+  const r = run(['go'], { cwd: dir, env: env(path.join(home, 'cfg'), { HOME: home, PATH: bin + ':' + process.env.PATH, SWARM_BG: '1', SWARM_AGENTS: path.join(home, 'none.json'),
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }) });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /backgrounded · ok/);
+  assert.equal(fs.readFileSync(path.join(bin, 'n'), 'utf8').trim(), '2', 'one retry');
+  const cfg = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8'));
+  assert.equal(cfg.projects[fs.realpathSync(dir)].hasTrustDialogAccepted, true);
+});

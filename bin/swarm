@@ -29,12 +29,73 @@ roster_roles() { awk -F'|' '/^\| [A-Z0-9]+-[0-9]+ /{ c = $2; gsub(/ /, "", c); s
 role_off() { case " $(cfg_get roles-off) " in *" $1 "*) ;; *) return 1 ;; esac; }
 # Swarm workers running on this machine, every project together: background sessions named <prefix>-<ROLE>-<nn>, ORC aside.
 running_workers() { claude agents --json 2>/dev/null | jq '[.[] | .name // "" | select(test("-[A-Z][A-Z0-9]+-[0-9]+$") and (test("-ORC-[0-9]+$") | not))] | length'; }
+# Every Claude background session on this machine. SWARM_AGENTS names a JSON file to read instead, for the tests.
+agents_json() { if [ -n "${SWARM_AGENTS:-}" ]; then cat "$SWARM_AGENTS"; else claude agents --json 2>/dev/null || echo '[]'; fi; }
+# Free memory in percent: macOS's own gauge (the figure memory_pressure prints), else MemAvailable on Linux.
+# SWARM_MEM_FREE overrides it, for the tests.
+mem_free() {
+  [ -z "${SWARM_MEM_FREE:-}" ] || { echo "$SWARM_MEM_FREE"; return; }
+  sysctl -n kern.memorystatus_level 2>/dev/null || awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { print t ? int(a * 100 / t) : 100 }' /proc/meminfo 2>/dev/null || echo 100; }
+# Memory thresholds in percent free: under min-free-mem no worker starts; under pause-free-mem the guard pauses a swarm.
+min_free() { v=$(cfg_file_get min-free-mem "$gcfg" || true); echo "${v:-20}"; }
+pause_free() { v=$(cfg_file_get pause-free-mem "$gcfg" || true); echo "${v:-10}"; }
 # Why a new worker session may not start now, or nothing. Checked by worker-flags (hire) and wake.
 refusal() {
+  # ORC-01 is never refused: a worker wakes it to deliver a reply, and a refused wake would lose that reply.
+  [ "$(role_of "$1")" != ORC ] || return 0
   if role_off "$(role_of "$1")"; then echo "$(role_of "$1") is switched off for this project (swarm roles): pick a role from swarm roster"; return; fi
   max=$(cfg_get max-agents)
-  if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish, then hire again"; fi
+  if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish, then hire again"; return; fi
+  free=$(mem_free) min=$(min_free)
+  if [ "$free" -lt "$min" ]; then echo "low on memory, $free% free (swarm config min-free-mem $min): release an idle worker or wait for one to finish, then hire again"; fi
 }
+# Run a command holding one of N machine-wide slots named NAME; with WAIT=0, exit quietly when all are taken.
+# The lock is an flock on an inherited file descriptor, so it lasts exactly as long as the command and its children,
+# and a crashed command never leaves a stale slot. N=0 means no limit.
+with_slot() {
+  d=$(dirname "$gcfg")/slots; mkdir -p "$d"
+  exec python3 -c '
+import fcntl, os, sys, time
+d, name, n, wait, cmd = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4] == "1", sys.argv[5:]
+if n <= 0: os.execvp(cmd[0], cmd)
+said = False
+while True:
+    for i in range(n):
+        fd = os.open(f"{d}/{name}.{i}", os.O_CREAT | os.O_RDWR, 0o600)
+        try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: os.close(fd); continue
+        os.set_inheritable(fd, True)
+        os.execvp(cmd[0], cmd)
+    if not wait: sys.exit(0)
+    if not said: print(f"swarm: all {n} {name} slots are busy, waiting for one", file=sys.stderr, flush=True); said = True
+    time.sleep(2)
+' "$d" "$@"; }
+# Guard: pause (SIGSTOP) or resume (SIGCONT) a whole swarm, its ORC-01 and every worker with all their child processes.
+paused_file() { echo "$(dirname "$gcfg")/paused"; }
+proc_tree() { echo "$1"; for c in $(pgrep -P "$1"); do proc_tree "$c"; done; }
+signal_swarm() {
+  # Only <prefix>-<ROLE>-<nn>: pausing swarm "app" must not reach "app-v2-DEV-01".
+  for p in $(agents_json | jq -r --arg p "$2-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$"))) | .pid // empty'); do
+    for q in $(proc_tree "$p"); do kill -"$1" "$q" 2>/dev/null || true; done
+  done; }
+guard_log() {
+  dir=$(agents_json | jq -r --arg n "$1-ORC-01" '[.[] | select(.name == $n)] | last | .cwd // empty')
+  [ -z "$dir" ] || [ ! -d "$dir/.swarm" ] || SWARM_LOG="$dir/.swarm/events.jsonl" "$kit/bin/swarm-log" swarm "$2" - "$3" "{\"free\":$(mem_free)}"; }
+# One guard step; prints "pause <prefix>", "resume <prefix>" or nothing. A swarm is paused only while another keeps
+# running: with one swarm left the hire gate (min-free-mem) is the protection, and pausing it would only stop it.
+guard_tick() {
+  pf=$(paused_file); mkdir -p "$(dirname "$pf")"; touch "$pf"; free=$(mem_free)
+  swarms=$(agents_json | jq -r '[.[] | select((.name // "") | test("-ORC-01$"))] | sort_by(.startedAt) | .[].name | sub("-ORC-01$"; "")')
+  live=$(for s in $swarms; do grep -qx "$s" "$pf" || echo "$s"; done)
+  if [ "$free" -lt "$(pause_free)" ] && [ "$(echo "$live" | grep -c .)" -ge 2 ]; then
+    s=$(echo "$live" | tail -1); signal_swarm STOP "$s"; echo "$s" >> "$pf"
+    guard_log "$s" pause "Paused: memory at $free% free, under pause-free-mem $(pause_free); resumes at $(min_free)%"; echo "pause $s"
+  elif [ "$free" -ge "$(min_free)" ] && [ -s "$pf" ]; then
+    s=$(tail -1 "$pf"); signal_swarm CONT "$s"; sed '$d' "$pf" > "$pf.tmp" && mv "$pf.tmp" "$pf"
+    guard_log "$s" resume "Resumed: memory back at $free% free"; echo "resume $s"
+  fi; }
+resume_all() { pf=$(paused_file); [ -s "$pf" ] || return 0
+  while read -r s; do signal_swarm CONT "$s"; guard_log "$s" resume "Resumed: the guard stopped"; done < "$pf"; : > "$pf"; }
 worker_flags() {
   cu=0 dirs="" ids="" mcp="$kit/plugins/mcp.json"
   for p in $(manifest_entries "$1"); do
@@ -92,12 +153,24 @@ start() {
   box_row Lead "$prefix-ORC-01" "$c_b$c_ink"
   box_row Dashboard 'swarm dashboard (second terminal)' "$c_accent"
   if [ $# -gt 0 ]; then box_status "$c_clay" 'starting ORC-01 with your idea'; else box_status "$c_clay" 'starting ORC-01' 'type your idea at its prompt'; fi
+  # The memory guard, one per machine (a second start finds the slot taken and leaves). It outlives this terminal.
+  nohup "$kit/bin/swarm" guard >/dev/null 2>&1 &
   # Any words after `swarm` (or `swarm start`) become ORC-01's first message: the project idea.
-  # SWARM_BG=1 starts ORC-01 as a background session (`claude agents` lists it, `claude attach` opens it).
+  idea=${*:-}
   # shellcheck disable=SC2046 # worker_flags is meant to split into flags
-  exec claude ${SWARM_BG:+--bg} $(worker_flags ORC-01) -n "$prefix-ORC-01" --permission-mode bypassPermissions \
+  set -- $(worker_flags ORC-01) -n "$prefix-ORC-01" --permission-mode bypassPermissions \
     --append-system-prompt "$(cat "$kit/prompts/ORC-01.md")
-<session_prefix>$prefix</session_prefix>" ${*:+"$*"}
+<session_prefix>$prefix</session_prefix>"
+  [ -z "$idea" ] || set -- "$@" "$idea"
+  [ -n "${SWARM_BG:-}" ] || exec claude "$@"
+  # SWARM_BG=1 starts ORC-01 as a background session (`claude agents` lists it, `claude attach` opens it). Another Claude
+  # process can write ~/.claude.json back without this folder's trust just after prepare_project (the daemon a previous
+  # start woke did, three starts in a row): trust it again and retry.
+  for try in 1 2 3; do
+    out=$(claude --bg "$@" 2>&1) && st=0 || st=$?
+    case $out in *'Workspace not trusted'*) [ $try -lt 3 ] && { sleep 2; prepare_project; continue; } ;; esac
+    printf '%s\n' "$out"; exit $st
+  done
 }
 case "${1:-start}" in
   start)         shift $(( $# > 0 )); start "$@" ;;
@@ -198,21 +271,43 @@ case "${1:-start}" in
                    if role_off "$r"; then box_row "$r" "${l:-–} · off" "$c_faint"; else box_row "$r" "${l:-–}"; fi
                  done
                  box_status "$c_ok" "$( [ -f "$pman" ] && echo 'project overrides in .swarm/manifest' || echo 'no project overrides')" 'swarm plugins add|rm ROLE|shared ENTRY [--global]' ;;
-  config)        # swarm config [max-agents N]: machine-wide settings. 0 means no limit.
+  config)        # swarm config [KEY N]: machine-wide settings. For max-agents and playwright-slots, 0 means no limit.
                  shift
                  case "${1:-}" in
-                   max-agents) case "${2:-}" in (''|*[!0-9]*) echo "usage: swarm config max-agents N  (0 = no limit)" >&2; exit 1 ;; esac
-                               cfg_set max-agents "$2" "$gcfg" ;;
+                   max-agents|min-free-mem|pause-free-mem|playwright-slots)
+                     case "${2:-}" in (''|*[!0-9]*) echo "usage: swarm config $1 N" >&2; exit 1 ;; esac
+                     cfg_set "$1" "$2" "$gcfg" ;;
                    '') ;;
-                   *) echo "usage: swarm config [max-agents N]" >&2; exit 1 ;;
+                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N]" >&2; exit 1 ;;
                  esac
-                 max=$(cfg_get max-agents)
+                 max=$(cfg_get max-agents) pw=$(cfg_file_get playwright-slots "$gcfg" || true)
                  box_head config
                  box_row 'max agents' "${max:-0}$([ "${max:-0}" -gt 0 ] || echo ' (no limit)')"
                  box_row running "$(running_workers) workers on this machine"
+                 box_row memory "$(mem_free)% free · hire at $(min_free)%+ · pause under $(pause_free)%"
+                 box_row playwright "${pw:-2} slots$([ "${pw:-2}" -gt 0 ] || echo ' (no limit)')"
+                 box_row paused "$(cat "$(paused_file)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' | grep . || echo none)"
                  box_row machine "$(echo "$gcfg" | sed "s|^$HOME|~|")"
                  box_row project "$pcfg"
-                 box_status "$c_ok" ok 'swarm config max-agents N' ;;
+                 box_status "$c_ok" ok 'swarm config max-agents|min-free-mem|pause-free-mem|playwright-slots N' ;;
+  pw)            # swarm pw <command...>: a browser test run (npx playwright test, an e2e script) in one of playwright-slots
+                 # machine-wide slots, waiting for a free one, so parallel workers never start a browser fleet each.
+                 shift; [ $# -gt 0 ] || { echo "usage: swarm pw <command...>" >&2; exit 1; }
+                 n=$(cfg_file_get playwright-slots "$gcfg" || true); with_slot playwright "${n:-2}" 1 "$@" ;;
+  guard)         # Started by `swarm start`, one per machine. Every 20 s: when memory falls under pause-free-mem and two or more
+                 # swarms run, pause the newest one whole; resume the last paused one once memory is back at min-free-mem.
+                 # Waits 90 s after each pause or resume, so the memory figure catches up. Resumes every swarm it paused when
+                 # it stops, and stops itself a minute after the last swarm ends.
+                 case "${2:-}" in
+                   tick) guard_tick ;;
+                   loop) trap 'resume_all' EXIT; trap 'exit 0' INT TERM HUP; idle=0
+                         while [ $idle -lt 3 ]; do
+                           if agents_json | jq -e '.[] | select((.name // "") | test("-ORC-01$"))' >/dev/null || [ -s "$(paused_file)" ]; then idle=0; else idle=$((idle + 1)); fi
+                           if [ -n "$(guard_tick)" ]; then sleep 90; else sleep 20; fi
+                         done ;;
+                   '') with_slot guard 1 0 "$kit/bin/swarm" guard loop ;;
+                   *) echo "usage: swarm guard [tick]" >&2; exit 1 ;;
+                 esac ;;
   worker-prompt) cat "$kit/prompts/WORKER.md"
                  # Optional role add-on: DEV-01 and DEV-02 both read prompts/roles/DEV.md.
                  role=$(role_of "${2:-}")
@@ -270,6 +365,6 @@ case "${1:-start}" in
                    else fail=1; echo "FAIL  $r: plugins want [$want] got [$got]${bad:+ not connected: $bad}${extra:+ unexpected: $extra}${leak:+ leaked: $leak}"; fi
                  done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY [--global]] | config [max-agents N] | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY [--global]] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac
