@@ -159,3 +159,12 @@ test('release ends a worker, its child processes and what it detached, and nothi
     assert.match(run(['release', 'ORC-01'], { cwd: dir, env: env(cfg, { SWARM_PREFIX: 'p', SWARM_AGENTS: agents }) }).stderr, /ORC-01 is not released/);
   } finally { for (const p of [session, detached, foreign, bystander]) { try { process.kill(p.pid, 'SIGKILL'); } catch (e) {} } }
 });
+
+test('swarm verify accepts the guard\'s pause and resume events', () => {
+  const dir = path.join(tmp(), 'vproj'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true });
+  const ev = (actor, type, data) => JSON.stringify({ ts: '2026-10-16T08:00:00Z', actor, type, task: null, summary: type, data: data || {} });
+  fs.writeFileSync(path.join(dir, '.swarm/events.jsonl'), [ev('vproj-ORC-01', 'project_start'), ev('swarm', 'pause', { free: 8 }), ev('swarm', 'resume', { free: 25 }), ev('swarm', 'phase')].join('\n') + '\n');
+  const out = spawnSync('node', [path.join(kit, 'test/verify-run.js'), dir], { encoding: 'utf8' }).stdout;
+  assert.doesNotMatch(out, /unknown event types/);
+  assert.match(out, /actors without prefix or roster code: swarm/, 'swarm may only log pause and resume');
+});

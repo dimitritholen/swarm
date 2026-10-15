@@ -4,7 +4,7 @@ set -e
 kit=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 # Session prefix keeps swarms in different projects apart: wordcount-ORC-01, wordcount-DEV-01, ...
 prefix=${SWARM_PREFIX:-$(basename "$PWD" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//')}
-link_dashboard() { mkdir -p .swarm && ln -sf "$kit/dashboard.html" .swarm/dashboard.html && ln -sfn "$kit/assets" .swarm/assets; [ -L .swarm/fonts ] && rm .swarm/fonts; true; }
+link_dashboard() { mkdir -p .swarm && ln -sf "$kit/dashboard.html" .swarm/dashboard.html && ln -sfn "$kit/assets" .swarm/assets; }
 # A session name with this project's prefix, given with or without it: DEV-01 and wordcount-DEV-01 both give wordcount-DEV-01.
 full_name() { case $1 in ("$prefix"-*) echo "$1" ;; (*) echo "$prefix-$1" ;; esac; }
 # Role code from a session name: FED-02 and wordcount-FED-02 both give FED.
@@ -27,10 +27,12 @@ cfg_get() { cfg_file_get "$1" "$pcfg" || cfg_file_get "$1" "$gcfg" || true; }
 cfg_set() { mkdir -p "$(dirname "$3")"; tmp=$(mktemp); { [ ! -f "$3" ] || awk -v k="$1" '$1 != k' "$3"; echo "$1 $2"; } > "$tmp"; mv "$tmp" "$3"; }
 # Roles that keep the process working (plan, review, test) cannot be switched off, nor the last builder.
 core_roles="PLN QA TST" builders="DEV FED MOB INT DAT MLE"
-roster_roles() { awk -F'|' '/^\| [A-Z0-9]+-[0-9]+ /{ c = $2; gsub(/ /, "", c); sub(/-[0-9]+$/, "", c); n = $3; gsub(/^ +| +$/, "", n); if (!s[c]++) print c "|" n }' "$kit/prompts/roster.md"; }
+# A roster row in prompts/roster.md ("| DEV-01 | Backend engineer | ..."), with its role code in c. Both readers share it.
+roster_row='/^\| [A-Z0-9]+-[0-9]+ / { c = $2; gsub(/ /, "", c); sub(/-[0-9]+$/, "", c); '
+roster_roles() { awk -F'|' "$roster_row"'n = $3; gsub(/^ +| +$/, "", n); if (!s[c]++) print c "|" n }' "$kit/prompts/roster.md"; }
 role_off() { case " $(cfg_get roles-off) " in *" $1 "*) ;; *) return 1 ;; esac; }
 # Swarm workers running on this machine, every project together: background sessions named <prefix>-<ROLE>-<nn>, ORC aside.
-running_workers() { claude agents --json 2>/dev/null | jq '[.[] | .name // "" | select(test("-[A-Z][A-Z0-9]+-[0-9]+$") and (test("-ORC-[0-9]+$") | not))] | length'; }
+running_workers() { agents_json | jq '[.[] | .name // "" | select(test("-[A-Z][A-Z0-9]+-[0-9]+$") and (test("-ORC-[0-9]+$") | not))] | length'; }
 # Every Claude background session on this machine. SWARM_AGENTS names a JSON file to read instead, for the tests.
 agents_json() { if [ -n "${SWARM_AGENTS:-}" ]; then cat "$SWARM_AGENTS"; else claude agents --json 2>/dev/null || echo '[]'; fi; }
 # The same, with sessions that have ended (newest last per name). SWARM_AGENTS stands in for both.
@@ -154,7 +156,7 @@ box_head() { echo; box_rule '╭' '╮'
 box_status() { box_rule '╰' '╯'; printf '  %s●%s %s%s%s  %s%s%s\n\n' "$1" "$c_r" "$c_ink" "$2" "$c_r" "$c_faint" "${3:-}" "$c_r"; }
 start() {
   # One orchestrator per project: a second `swarm` in the same folder would start a rival ORC-01.
-  if claude agents --json 2>/dev/null | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null; then
+  if agents_json | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null; then
     echo "swarm: $prefix-ORC-01 is already running (claude agents lists it). Open it with: claude attach $prefix-ORC-01" >&2; exit 1; fi
   # The tasqx project carries the prefix. An archived one is an earlier run: tasqx cannot delete it, and a new swarm
   # would either revive its tasks and rulings or work under another name the dashboard does not read.
@@ -217,7 +219,7 @@ case "${1:-start}" in
   prefix)        echo "$prefix" ;;
   roster)        # Only the roles this project has on: a switched-off role cannot be hired, so ORC-01 and PLN-01 never see it.
                  off=$(cfg_get roles-off)
-                 awk -v off=" $off " -F'|' '/^\| [A-Z0-9]+-[0-9]+ /{ c = $2; gsub(/ /, "", c); sub(/-[0-9]+$/, "", c); if (index(off, " " c " ")) next } 1' "$kit/prompts/roster.md"
+                 awk -v off=" $off " -F'|' "$roster_row"'if (index(off, " " c " ")) next } 1' "$kit/prompts/roster.md"
                  [ -z "$off" ] || printf '\nSwitched off for this project, never hire or tag: %s\n' "$off" ;;
   roles)         # swarm roles [on|off ROLE... | preset small|all] [--global]: which roles this project (or, --global, every project) may hire.
                  shift; file=$pcfg scope="project $prefix"; case " $* " in (*" --global "*) file=$gcfg scope="every project" ;; esac
@@ -256,29 +258,20 @@ case "${1:-start}" in
                    esac
                  done
                  box_status "$c_ok" "$(echo "$off" | wc -w | tr -d ' ') off" 'swarm roles on|off ROLE · preset small|all · --global' ;;
-  plugins)       # swarm plugins [ROLE] | plugins add|rm ROLE|shared ENTRY [--global]: the per-role tools from plugins/manifest.
+  plugins)       # swarm plugins [ROLE] | plugins add|rm ROLE|shared ENTRY: the per-role tools from plugins/manifest.
                  shift
                  case "${1:-}" in
-                   add|rm) [ $# -ge 3 ] || { echo "usage: swarm plugins add|rm ROLE|shared ENTRY [--global]" >&2; exit 1; }
+                   add|rm) [ $# -ge 3 ] || { echo "usage: swarm plugins add|rm ROLE|shared ENTRY" >&2; exit 1; }
                            op=$1 r=$(echo "$2" | tr '[:lower:]' '[:upper:]') e=$3; [ "$r" = SHARED ] && r=_shared
                            if [ $op = add ]; then case $e in
                              computer-use|playwright) ;;
                              *@*) jq -e --arg p "$e" '.plugins[$p]' ~/.claude/plugins/installed_plugins.json >/dev/null 2>&1 || echo "swarm: $e is not installed yet, run: swarm install" >&2 ;;
                              *) [ -d "$kit/plugins/$e" ] || { echo "swarm: no plugin folder plugins/$e (vendor it there first, or name a marketplace id)" >&2; exit 1; } ;;
                            esac; fi
-                           if [ "${4:-}" = --global ]; then
-                             tmp=$(mktemp)
-                             awk -v r="$r" -v e="$e" -v op="$op" '
-                               $1 == r { f = 1; l = ""; for (i = 2; i <= NF; i++) if ($i != e) l = l " " $i; if (op == "add") l = l " " e
-                                         if (l == "" && r != "_shared") next; printf "%-8s%s\n", r, substr(l, 2); next }
-                               { print }
-                               END { if (!f && op == "add") printf "%-8s%s\n", r, e }' "$kit/plugins/manifest" > "$tmp"
-                             cat "$tmp" > "$kit/plugins/manifest"; rm -f "$tmp"
-                           else
-                             mkdir -p .swarm; tmp=$(mktemp)
-                             { [ ! -f "$pman" ] || awk -v r="$r" -v e="$e" '!($1 == r && ($2 == "+" e || $2 == "-" e))' "$pman"
-                               if [ $op = add ]; then echo "$r +$e"; else echo "$r -$e"; fi; } > "$tmp"; mv "$tmp" "$pman"
-                           fi
+                           # Every project: edit the kit's plugins/manifest. This writes the project's overrides only.
+                           mkdir -p .swarm; tmp=$(mktemp)
+                           { [ ! -f "$pman" ] || awk -v r="$r" -v e="$e" '!($1 == r && ($2 == "+" e || $2 == "-" e))' "$pman"
+                             if [ $op = add ]; then echo "$r +$e"; else echo "$r -$e"; fi; } > "$tmp"; mv "$tmp" "$pman"
                            set -- "$r" ;;
                  esac
                  # Wide rows: a builder's line holds half a dozen plugins. Marketplace ids show without their @market.
@@ -288,7 +281,7 @@ case "${1:-start}" in
                    l=$( { manifest_entries "$r-01"; echo; manifest_entries _shared-01; } | awk 'NF { if (!b) a[++n] = $0; else s[$0] = 1; next } { b = 1 } END { for (i = 1; i <= n; i++) if (!(a[i] in s)) print a[i] }' | sed 's/@.*//' | tr '\n' ' ' | sed 's/ *$//')
                    if role_off "$r"; then box_row "$r" "${l:-–} · off" "$c_faint"; else box_row "$r" "${l:-–}"; fi
                  done
-                 box_status "$c_ok" "$( [ -f "$pman" ] && echo 'project overrides in .swarm/manifest' || echo 'no project overrides')" 'swarm plugins add|rm ROLE|shared ENTRY [--global]' ;;
+                 box_status "$c_ok" "$( [ -f "$pman" ] && echo 'project overrides in .swarm/manifest' || echo 'no project overrides')" 'swarm plugins add|rm ROLE|shared ENTRY' ;;
   config)        # swarm config [KEY N]: machine-wide settings. For max-agents and playwright-slots, 0 means no limit.
                  shift
                  case "${1:-}" in
@@ -335,9 +328,9 @@ case "${1:-start}" in
                  # here would start a copy instead. A worker that is still running is messaged with SendMessage.
                  [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: swarm wake <SESSION> \"<message>\"" >&2; exit 1; }
                  name=$(full_name "$2")
-                 if claude agents --json | jq -e --arg n "$name" '.[] | select(.name == $n)' >/dev/null; then
+                 if agents_json | jq -e --arg n "$name" '.[] | select(.name == $n)' >/dev/null; then
                    echo "swarm: $name is still running: send it the message with SendMessage" >&2; exit 1; fi
-                 sid=$(claude agents --json --all | jq -r --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last | .sessionId // empty')
+                 sid=$(agents_all_json | jq -r --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last | .sessionId // empty')
                  [ -n "$sid" ] || { echo "swarm: no earlier session named $name: hire it instead" >&2; exit 1; }
                  why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: wake refused: $why" >&2; exit 1; }
                  prepare_project; exec claude --bg --resume "$sid" "$3" ;;
@@ -402,6 +395,6 @@ case "${1:-start}" in
                    else fail=1; echo "FAIL  $r: plugins want [$want] got [$got]${bad:+ not connected: $bad}${extra:+ unexpected: $extra}${leak:+ leaked: $leak}"; fi
                  done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY [--global]] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

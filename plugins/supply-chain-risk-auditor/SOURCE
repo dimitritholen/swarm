@@ -1,1 +1,2 @@
 https://github.com/trailofbits/skills @ e1f86a390d4caf28bf1c377a7d86707b2898669c (plugins/supply-chain-risk-auditor, CC-BY-SA-4.0)
+Left out: the upstream test suites (scripts/test_*.py) and the dev-only pyproject.toml / uv.lock. The scripts are stdlib-only and run under uv with PEP 723 headers.
