@@ -9,9 +9,32 @@ link_dashboard() { mkdir -p .swarm && ln -sf "$kit/dashboard.html" .swarm/dashbo
 role_of() { r=${1%-[0-9]*}; echo "${r##*-}"; }
 # Flags that give a session only the kit's plugins: none of the user's plugins, skills, CLAUDE.md, hooks or
 # claude.ai connectors (plugins/settings.json), the shared MCP servers (plugins/mcp.json), then _shared plus the
-# role's line in plugins/manifest.
+# role's line in plugins/manifest, adjusted by this project's .swarm/manifest ("DEV +entry" adds, "DEV -entry" removes).
 # ponytail: output is word-split by the caller's $(...), so the kit path must not contain spaces.
-manifest_entries() { awk -v r="$(role_of "$1")" '$1 == "_shared" || $1 == r { for (i = 2; i <= NF; i++) print $i }' "$kit/plugins/manifest"; }
+pman=.swarm/manifest
+manifest_entries() {
+  # shellcheck disable=SC2046 # no file when the project has no overrides
+  awk -v r="$(role_of "$1")" '$1 == "_shared" || $1 == r { for (i = 2; i <= NF; i++) { p = $i
+      if (sub(/^-/, "", p)) del[p] = 1; else { sub(/^\+/, "", p); if (!(p in seen)) { seen[p] = 1; o[++n] = p } } } }
+    END { for (i = 1; i <= n; i++) if (!(o[i] in del)) print o[i] }' "$kit/plugins/manifest" $([ -f "$pman" ] && echo "$pman"); }
+# Settings, one "key value..." per line: this machine in ~/.config/swarm/config, this project in .swarm/config.
+# A key in the project file replaces the same key from the machine file, even with an empty value.
+gcfg=${XDG_CONFIG_HOME:-$HOME/.config}/swarm/config pcfg=.swarm/config
+cfg_file_get() { [ -f "$2" ] && awk -v k="$1" '$1 == k { sub(/^[^ ]+ */, ""); print; f = 1 } END { exit !f }' "$2"; }
+cfg_get() { cfg_file_get "$1" "$pcfg" || cfg_file_get "$1" "$gcfg" || true; }
+cfg_set() { mkdir -p "$(dirname "$3")"; tmp=$(mktemp); { [ ! -f "$3" ] || awk -v k="$1" '$1 != k' "$3"; echo "$1 $2"; } > "$tmp"; mv "$tmp" "$3"; }
+# Roles that keep the process working (plan, review, test) cannot be switched off, nor the last builder.
+core_roles="PLN QA TST" builders="DEV FED MOB INT DAT MLE"
+roster_roles() { awk -F'|' '/^\| [A-Z0-9]+-[0-9]+ /{ c = $2; gsub(/ /, "", c); sub(/-[0-9]+$/, "", c); n = $3; gsub(/^ +| +$/, "", n); if (!s[c]++) print c "|" n }' "$kit/prompts/roster.md"; }
+role_off() { case " $(cfg_get roles-off) " in *" $1 "*) ;; *) return 1 ;; esac; }
+# Swarm workers running on this machine, every project together: background sessions named <prefix>-<ROLE>-<nn>, ORC aside.
+running_workers() { claude agents --json 2>/dev/null | jq '[.[] | .name // "" | select(test("-[A-Z][A-Z0-9]+-[0-9]+$") and (test("-ORC-[0-9]+$") | not))] | length'; }
+# Why a new worker session may not start now, or nothing. Checked by worker-flags (hire) and wake.
+refusal() {
+  if role_off "$(role_of "$1")"; then echo "$(role_of "$1") is switched off for this project (swarm roles): pick a role from swarm roster"; return; fi
+  max=$(cfg_get max-agents)
+  if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish, then hire again"; fi
+}
 worker_flags() {
   cu=0 dirs="" ids="" mcp="$kit/plugins/mcp.json"
   for p in $(manifest_entries "$1"); do
@@ -44,13 +67,13 @@ if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   c_clay=$(rgb '202;124;100') c_ink=$(rgb '233;236;241') c_mute=$(rgb '160;167;180') c_faint=$(rgb '132;140;155')
   c_accent=$(rgb '154;168;255') c_ok=$(rgb '95;211;154') c_line=$(rgb '58;62;72') c_b=$(printf '\033[1m') c_u=$(printf '\033[4m') c_r=$(printf '\033[0m')
 else c_clay='' c_ink='' c_mute='' c_faint='' c_accent='' c_ok='' c_line='' c_b='' c_u='' c_r=''; fi
-box_w=58
+box_w=58  # commands with wide rows set their own
 box_rule() { printf '  %s%s' "$c_line" "$1"; i=0; while [ $i -lt $box_w ]; do printf '─'; i=$((i + 1)); done; printf '%s%s\n' "$2" "$c_r"; }
-# box_row LABEL VALUE [STYLE]: pads by character count (${#}), not bytes, so a · in a value keeps the border straight.
-box_row() { pad=$((box_w - 13 - ${#2})); [ $pad -ge 0 ] || pad=0
-  printf '  %s│%s  %s%-11s%s%s%s%s%*s%s│%s\n' "$c_line" "$c_r" "$c_faint" "$1" "$c_r" "${3:-$c_ink}" "$2" "$c_r" $pad '' "$c_line" "$c_r"; }
+# box_row LABEL VALUE [STYLE [MARK_STYLE MARK]]: pads by character count (${#}), not bytes, so a · keeps the border straight.
+box_row() { m='' mw=0; [ -z "${5:-}" ] || { m="$4$5$c_r " mw=2; }; pad=$((box_w - 13 - ${#2} - mw)); [ $pad -ge 0 ] || pad=0
+  printf '  %s│%s  %s%-11s%s%s%s%s%s%*s%s│%s\n' "$c_line" "$c_r" "$c_faint" "$1" "$c_r" "$m" "${3:-$c_ink}" "$2" "$c_r" $pad '' "$c_line" "$c_r"; }
 box_head() { echo; box_rule '╭' '╮'
-  printf '  %s│%s  %s%s■ SWARM%s  %s%-*s%s%s│%s\n' "$c_line" "$c_r" "$c_b" "$c_clay" "$c_r" "$c_mute" $((box_w - 11)) "$1" "$c_r" "$c_line" "$c_r"
+  printf '  %s│%s  %s%s■ SWARM%s  %s%s%*s%s%s│%s\n' "$c_line" "$c_r" "$c_b" "$c_clay" "$c_r" "$c_mute" "$1" $((box_w - 11 - ${#1})) '' "$c_r" "$c_line" "$c_r"
   printf '  %s│%*s│%s\n' "$c_line" $box_w '' "$c_r"; }
 # status DOT_COLOUR TEXT [HINT]
 box_status() { box_rule '╰' '╯'; printf '  %s●%s %s%s%s  %s%s%s\n\n' "$1" "$c_r" "$c_ink" "$2" "$c_r" "$c_faint" "${3:-}" "$c_r"; }
@@ -101,7 +124,95 @@ case "${1:-start}" in
                  # ponytail: the server's startup line and access log (one line per 2 s poll) are silenced; drop the redirect to debug.
                  python3 -m http.server "$port" --bind 127.0.0.1 -d .swarm >/dev/null 2>&1 ;;
   prefix)        echo "$prefix" ;;
-  roster)        cat "$kit/prompts/roster.md" ;;
+  roster)        # Only the roles this project has on: a switched-off role cannot be hired, so ORC-01 and PLN-01 never see it.
+                 off=$(cfg_get roles-off)
+                 awk -v off=" $off " -F'|' '/^\| [A-Z0-9]+-[0-9]+ /{ c = $2; gsub(/ /, "", c); sub(/-[0-9]+$/, "", c); if (index(off, " " c " ")) next } 1' "$kit/prompts/roster.md"
+                 [ -z "$off" ] || printf '\nSwitched off for this project, never hire or tag: %s\n' "$off" ;;
+  roles)         # swarm roles [on|off ROLE... | preset small|all] [--global]: which roles this project (or, --global, every project) may hire.
+                 shift; file=$pcfg scope="project $prefix"; case " $* " in (*" --global "*) file=$gcfg scope="every project" ;; esac
+                 cur=$(if [ "$file" = "$gcfg" ]; then cfg_file_get roles-off "$gcfg" || true; else cfg_get roles-off; fi)
+                 known=" $(roster_roles | cut -d'|' -f1 | tr '\n' ' ')"
+                 case "${1:-}" in
+                   on|off) op=$1; shift; new=" $cur "
+                           for r in "$@"; do
+                             [ "$r" = --global ] && continue
+                             r=$(echo "$r" | tr '[:lower:]' '[:upper:]')
+                             case "$known" in (*" $r "*) ;; (*) echo "swarm: no role $r in the roster" >&2; exit 1 ;; esac
+                             new=$(echo "$new" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
+                             if [ $op = off ]; then
+                               case " $core_roles " in (*" $r "*) echo "swarm: $r is a core role (plan, review or test) and stays on" >&2; exit 1 ;; esac
+                               new="$new $r"
+                             fi
+                           done
+                           left=$(for b in $builders; do case " $new " in (*" $b "*) ;; (*) echo "$b" ;; esac; done)
+                           [ -n "$left" ] || { echo "swarm: at least one builder ($builders) stays on" >&2; exit 1; }
+                           cfg_set roles-off "$(echo $new)" "$file" ;;
+                   preset) case "${2:-}" in
+                             small) keep=" PRD PLN ARC DEV FED REV QA TST "
+                                    cfg_set roles-off "$(for r in $known; do case "$keep" in (*" $r "*) ;; (*) printf '%s ' "$r" ;; esac; done | sed 's/ $//')" "$file" ;;
+                             all)   cfg_set roles-off '' "$file" ;;
+                             *)     echo "usage: swarm roles preset small|all [--global]" >&2; exit 1 ;;
+                           esac ;;
+                   ''|--global) ;;
+                   *) echo "usage: swarm roles [on|off ROLE... | preset small|all] [--global]" >&2; exit 1 ;;
+                 esac
+                 off=" $(if [ "$file" = "$gcfg" ]; then cfg_file_get roles-off "$gcfg" || true; else cfg_get roles-off; fi) "
+                 box_head "roles · $scope"
+                 roster_roles | while IFS='|' read -r c n; do
+                   case "$off" in
+                     (*" $c "*) box_row "$c" "$n · off" "$c_faint" "$c_faint" ○ ;;
+                     (*) case " $core_roles " in (*" $c "*) n="$n · core" ;; esac; box_row "$c" "$n" "$c_ink" "$c_ok" ● ;;
+                   esac
+                 done
+                 box_status "$c_ok" "$(echo "$off" | wc -w | tr -d ' ') off" 'swarm roles on|off ROLE · preset small|all · --global' ;;
+  plugins)       # swarm plugins [ROLE] | plugins add|rm ROLE|shared ENTRY [--global]: the per-role tools from plugins/manifest.
+                 shift
+                 case "${1:-}" in
+                   add|rm) [ $# -ge 3 ] || { echo "usage: swarm plugins add|rm ROLE|shared ENTRY [--global]" >&2; exit 1; }
+                           op=$1 r=$(echo "$2" | tr '[:lower:]' '[:upper:]') e=$3; [ "$r" = SHARED ] && r=_shared
+                           if [ $op = add ]; then case $e in
+                             computer-use|playwright) ;;
+                             *@*) jq -e --arg p "$e" '.plugins[$p]' ~/.claude/plugins/installed_plugins.json >/dev/null 2>&1 || echo "swarm: $e is not installed yet, run: swarm install" >&2 ;;
+                             *) [ -d "$kit/plugins/$e" ] || { echo "swarm: no plugin folder plugins/$e (vendor it there first, or name a marketplace id)" >&2; exit 1; } ;;
+                           esac; fi
+                           if [ "${4:-}" = --global ]; then
+                             tmp=$(mktemp)
+                             awk -v r="$r" -v e="$e" -v op="$op" '
+                               $1 == r { f = 1; l = ""; for (i = 2; i <= NF; i++) if ($i != e) l = l " " $i; if (op == "add") l = l " " e
+                                         if (l == "" && r != "_shared") next; printf "%-8s%s\n", r, substr(l, 2); next }
+                               { print }
+                               END { if (!f && op == "add") printf "%-8s%s\n", r, e }' "$kit/plugins/manifest" > "$tmp"
+                             cat "$tmp" > "$kit/plugins/manifest"; rm -f "$tmp"
+                           else
+                             mkdir -p .swarm; tmp=$(mktemp)
+                             { [ ! -f "$pman" ] || awk -v r="$r" -v e="$e" '!($1 == r && ($2 == "+" e || $2 == "-" e))' "$pman"
+                               if [ $op = add ]; then echo "$r +$e"; else echo "$r -$e"; fi; } > "$tmp"; mv "$tmp" "$pman"
+                           fi
+                           set -- "$r" ;;
+                 esac
+                 # Wide rows: a builder's line holds half a dozen plugins. Marketplace ids show without their @market.
+                 box_w=92; box_head "plugins · project $prefix"
+                 l=$(manifest_entries _shared-01 | sed 's/@.*//' | tr '\n' ' ' | sed 's/ *$//'); box_row shared "${l:-–}"
+                 for r in $(if [ -n "${1:-}" ] && [ "$1" != _shared ]; then echo "$1" | tr '[:lower:]' '[:upper:]'; else roster_roles | cut -d'|' -f1; fi); do
+                   l=$( { manifest_entries "$r-01"; echo; manifest_entries _shared-01; } | awk 'NF { if (!b) a[++n] = $0; else s[$0] = 1; next } { b = 1 } END { for (i = 1; i <= n; i++) if (!(a[i] in s)) print a[i] }' | sed 's/@.*//' | tr '\n' ' ' | sed 's/ *$//')
+                   if role_off "$r"; then box_row "$r" "${l:-–} · off" "$c_faint"; else box_row "$r" "${l:-–}"; fi
+                 done
+                 box_status "$c_ok" "$( [ -f "$pman" ] && echo 'project overrides in .swarm/manifest' || echo 'no project overrides')" 'swarm plugins add|rm ROLE|shared ENTRY [--global]' ;;
+  config)        # swarm config [max-agents N]: machine-wide settings. 0 means no limit.
+                 shift
+                 case "${1:-}" in
+                   max-agents) case "${2:-}" in (''|*[!0-9]*) echo "usage: swarm config max-agents N  (0 = no limit)" >&2; exit 1 ;; esac
+                               cfg_set max-agents "$2" "$gcfg" ;;
+                   '') ;;
+                   *) echo "usage: swarm config [max-agents N]" >&2; exit 1 ;;
+                 esac
+                 max=$(cfg_get max-agents)
+                 box_head config
+                 box_row 'max agents' "${max:-0}$([ "${max:-0}" -gt 0 ] || echo ' (no limit)')"
+                 box_row running "$(running_workers) workers on this machine"
+                 box_row machine "$(echo "$gcfg" | sed "s|^$HOME|~|")"
+                 box_row project "$pcfg"
+                 box_status "$c_ok" ok 'swarm config max-agents N' ;;
   worker-prompt) cat "$kit/prompts/WORKER.md"
                  # Optional role add-on: DEV-01 and DEV-02 both read prompts/roles/DEV.md.
                  role=$(role_of "${2:-}")
@@ -115,11 +226,15 @@ case "${1:-start}" in
                    echo "swarm: $name is still running: send it the message with SendMessage" >&2; exit 1; fi
                  sid=$(claude agents --json --all | jq -r --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last | .sessionId // empty')
                  [ -n "$sid" ] || { echo "swarm: no earlier session named $name: hire it instead" >&2; exit 1; }
+                 why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: wake refused: $why" >&2; exit 1; }
                  exec claude --bg --resume "$sid" "$3" ;;
   verify)        # After (or during) a run: the log against tasqx, git and .swarm/artifacts, through the dashboard's own rules.
                  command -v tasqx >/dev/null && tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1 || true
                  exec node "$kit/test/verify-run.js" . ;;
   worker-flags)  [ -n "${2:-}" ] || { echo "usage: swarm worker-flags <SESSION>" >&2; exit 1; }
+                 # A refused hire prints an option claude does not know, so the $(...) in ORC-01's hire command fails the
+                 # start instead of starting a session with no flags, which would load the user's whole personal setup.
+                 why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: hire refused: $why" >&2; echo "--refused-by-swarm"; exit 1; }
                  worker_flags "$2" ;;
   install)       # Install the marketplace plugins plugins/manifest names. A plugin you did not have stays disabled for your own
                  # sessions: workers switch it on per session. Also fetches the pinned MCP packages once, so hires start fast.
@@ -135,11 +250,12 @@ case "${1:-start}" in
   check)         # Start each role headless (one haiku call each) and compare what loaded with plugins/manifest: exactly its
                  # plugins (Claude Code's built-ins aside), plus every MCP server in mcp.json and in its plugins, all connected.
                  shift; tmp=$(mktemp -d) fail=0
-                 roles=${*:-"ORC $(awk '!/^#/ && NF > 1 { print $1 }' "$kit/plugins/manifest")"}
+                 roles=${*:-"ORC $(awk '!/^#/ && NF > 1 && $1 != "_shared" && $1 != "ORC" { print $1 }' "$kit/plugins/manifest")"}
                  for r in $roles; do
-                   # shellcheck disable=SC2046
+                   # shellcheck disable=SC2086 # flags are meant to split
+                   flags=$(worker_flags "$r-01" 2>/dev/null)
                    (cd "$tmp" && claude -p ok --model haiku --max-turns 1 --no-session-persistence --output-format stream-json --verbose \
-                      $(worker_flags "$r-01" 2>/dev/null) </dev/null 2>/dev/null | grep -m1 '"subtype":"init"' > "$tmp/$r.json")
+                      $flags </dev/null 2>/dev/null | grep -m1 '"subtype":"init"' > "$tmp/$r.json")
                    want=$(for p in $(manifest_entries "$r-01"); do case $p in (computer-use|playwright) ;; (*@*) echo "$p" ;; (*) echo "$p@inline" ;; esac; done | sort | tr '\n' ' ')
                    got=$(jq -r '.plugins[].source | select(endswith("@builtin") | not)' "$tmp/$r.json" 2>/dev/null | sort | tr '\n' ' ')
                    mcp=$(jq -r '[.mcp_servers[] | "\(.name)=\(.status)"] | join(" ")' "$tmp/$r.json" 2>/dev/null)
@@ -154,6 +270,6 @@ case "${1:-start}" in
                    else fail=1; echo "FAIL  $r: plugins want [$want] got [$got]${bad:+ not connected: $bad}${extra:+ unexpected: $extra}${leak:+ leaked: $leak}"; fi
                  done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY [--global]] | config [max-agents N] | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

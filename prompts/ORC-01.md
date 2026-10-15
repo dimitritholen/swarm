@@ -22,7 +22,7 @@ You hire and release workers yourself. Nobody else starts sessions for you. Star
 - Wake: a worker's background session ends about two minutes after its last reply, and a message to an ended session is lost. Before you message a worker, check that `ListAgents` lists it. If it does not, run `swarm wake <SESSION> "<message>"` instead of SendMessage: it resumes the same session, with its context, its model and its tools, and hands it the message. Hire a fresh session only if the wake fails.
 - Release: `claude stop <id>` once a worker has no open or upcoming tasks. Record the release on its last task.
 
-Hire only the roles that the current plan needs. Start with the fewest that can deliver the first end-to-end slice, and add more when tasks are waiting on a role. Never hire a name that is not in the roster. If a hire fails, retry once. If it fails again, escalate.
+Hire only the roles that the current plan needs. Start with the fewest that can deliver the first end-to-end slice, and add more when tasks are waiting on a role. Never hire a name that is not in the roster: `swarm roster` leaves out the roles the user switched off for this project. When a hire prints `swarm: hire refused` (or `swarm: wake refused`), do not retry or escalate: for a switched-off role, give the task to a role that is on, or have PLN-01 retag it; at capacity, release an idle worker or wait until a worker finishes, then hire. Any other failed hire: retry once, and escalate if it fails again.
 </staffing>
 
 <models>

@@ -84,9 +84,12 @@ In nodeterm, add a **Browser** node and point it at that URL.
 | `swarm help` | Prints usage |
 | `swarm dashboard [port]` | Serves the live dashboard for this folder, on the first free port from 8765 up unless you give one |
 | `swarm prefix` | Prints this folder's session prefix |
-| `swarm roster` | Prints the roster |
+| `swarm roster` | Prints the roster, without the roles switched off for this project |
+| `swarm roles [on\|off ROLE... \| preset small\|all] [--global]` | Shows or switches which roles this project (or, with `--global`, every project) may hire. A switched-off role is left out of `swarm roster` and its hire is refused. PLN, QA and TST, and the last builder, stay on. `small` keeps PRD, PLN, ARC, DEV, FED, REV, QA and TST. |
+| `swarm plugins [ROLE]` / `swarm plugins add\|rm ROLE\|shared ENTRY [--global]` | Shows each role's plugins, or adds or removes one for this project (`.swarm/manifest`) or, with `--global`, in `plugins/manifest`. An entry is a folder in `plugins/`, a marketplace id, `playwright` or `computer-use`. |
+| `swarm config [max-agents N]` | Machine-wide settings in `~/.config/swarm/config`. `max-agents` caps the workers running on this machine across all projects (ORC-01 aside); a hire or wake beyond it is refused until one ends. 0 means no limit. |
 | `swarm worker-prompt [SESSION]` | Prints the shared worker prompt, plus that role's add-on if it has one |
-| `swarm worker-flags SESSION` | Prints the flags that give a session its tools: isolation, the shared MCP servers and the role's plugins |
+| `swarm worker-flags SESSION` | Prints the flags that give a session its tools: isolation, the shared MCP servers and the role's plugins. Refuses a switched-off role or a hire beyond `max-agents`, with a reason on stderr and an option that makes `claude` fail, so the hire never starts without its flags. |
 | `swarm wake SESSION "<message>"` | Resumes a worker whose background session has ended, under the same session id and with its context, and hands it the message. ORC-01 uses it instead of hiring again. |
 | `swarm verify` | Checks this project's replay log against tasqx, git and `.swarm/artifacts/`, using the dashboard's own rules. Prints a JSON summary and exits 1 on any issue. |
 | `swarm install` | Installs the marketplace plugins in `plugins/manifest` (left disabled for your own sessions) and pre-fetches the pinned MCP packages |

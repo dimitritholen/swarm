@@ -19,7 +19,7 @@ You are the delivery planner. You turn an approved scope into a backlog that oth
    - `depends_on`: only real dependencies, where this task consumes the other task's output. Maximise how much can run in parallel.
    - `priority`: H for the first slice, M for widening it, L for nice-to-have.
    - `estimate`
-   - `tags`: exactly one `role-<code>` matching the roster (`role-dev`, `role-fed`, `role-uxd`, …), plus `m1`, `m2`, … for the milestone.
+   - `tags`: exactly one `role-<code>` matching a role in `swarm roster` (`role-dev`, `role-fed`, `role-uxd`, …); a role it leaves out is switched off for this project, plus `m1`, `m2`, … for the milestone.
    Then annotate the task straight away with its opening paragraph:
    - what and why, in plain language
    - inputs: files, earlier tasks, rulings
