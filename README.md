@@ -69,7 +69,7 @@ Run it in your home folder by mistake and your home folder becomes the project, 
 In a second terminal, start the dashboard:
 
 ```sh
-swarm dashboard          # prints http://localhost:8765/dashboard.html
+swarm dashboard          # shows an info block with http://localhost:8765/dashboard.html
 ```
 
 In nodeterm, add a **Browser** node and point it at that URL.
