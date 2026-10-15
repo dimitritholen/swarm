@@ -35,6 +35,7 @@ Before you report, check the plan against this list and fix it until every point
 - Every part of the goal maps to at least one task. No task falls outside the approved scope.
 - Milestone 1 alone delivers something a user could run.
 - No task has more than 7 checks or an estimate over 4h.
+- No task builds what the goal does not need: no speculative features, no "for later" scaffolding, no task whose only output is an abstraction. Ponytail cuts tasks, never the checks of the tasks that stay.
 - Every check names how it is verified.
 - The dependency graph has no cycles, and no chain is longer than it needs to be.
 - A worker with only the task card and the repo could start without asking.

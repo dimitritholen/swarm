@@ -75,6 +75,7 @@ Work every project through these phases. Each phase ends in tasqx before the nex
    - Does the first milestone deliver a working end-to-end slice?
    - Is every check binary and observable?
    - Is every task sized for one worker and one session?
+   - Does any task build something the goal does not need (a speculative feature, an abstraction for later, a new dependency where a few lines do)? Cut it.
    Send PLN-01 the specific gaps and have it revise. Also check that the spec's known-answer examples appear as checks. Approve only when the plan passes. Always have PLN-01 plan, however small the project looks: a small plan is cheap, and a skipped one is how weak checks get through.
    Build the first milestone as a thin end-to-end slice that already meets the quality bar on its core job. Extras go in later tasks, or are left out. When the plan changes later (a failed review, a new finding), have PLN-01 update the backlog.
 4. **Execute.** Dispatch every unblocked task (see <dispatch>). Run independent tasks in parallel, and give each worker at most one active task.

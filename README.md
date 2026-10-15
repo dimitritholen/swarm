@@ -33,7 +33,7 @@ Everything that happens is appended to a replay log, and a live dashboard shows 
 - **Claude Code** (`claude` on your PATH), with support for background sessions (`claude --bg`)
 - **tasqx** on your PATH. It is the swarm's shared backlog and memory, and every session gets its MCP server from `plugins/mcp.json`.
 - `jq` and `python3`. Both ship with macOS.
-- `node` and `npx`, for the MCP servers every worker gets (Playwright, Context7)
+- `node` and `npx`, for the MCP servers the workers get (Context7, and Playwright for the roles that need it)
 - `~/.local/bin` on your PATH
 - For computer use (UXD, VIS, FED, MOB, QA, TST, A11): macOS and a Pro or Max plan. For MOB: Xcode, and the Android SDK if the app targets Android.
 
@@ -117,7 +117,9 @@ It hires only the roles the plan needs and stops them with `claude stop <id>` wh
 - the Chrome extension
 
 It then adds two layers:
-- **Every session:** tasqx, Playwright (headless, with its own browser profile per worker) and Context7, from `plugins/mcp.json`.
+- **Every session:** tasqx and Context7, from `plugins/mcp.json`, and caveman (always on, so agent-to-agent messages stay terse).
+- **Roles that must see a page** (UXD, VIS, FED, QA, TST, PEN, A11, PRF): Playwright, headless, with its own browser profile per worker, from `plugins/mcp-playwright.json`.
+- **Roles that devise or build tasks** (ORC, PLN, PRD, ARC, DEV, FED, MOB, INT, DAT, MLE): ponytail, always on, against over-engineering in the plan and the code.
 - **Per role:** the plugins on that role's line in `plugins/manifest`. Each role's add-on tells the worker when to use them (`<role_tools>`).
 
 | Roles | Gets |
@@ -138,11 +140,12 @@ It then adds two layers:
 | PRF, A11 | Lighthouse and pa11y through `npx`, named in their add-ons, with no plugin needed |
 | WRI | Anthropic `document-skills` (docx, pdf, xlsx, pptx) |
 | MKT | marketing-skills (`copywriting`, `copy-editing`) |
-| PLN, RES, ARC, DBA, OPS, SRE, REL, FIN, DRL, SUP, ORC | the shared layer only |
+| ORC, PLN, ARC | ponytail (PRD and the builders get it on top of their row) |
+| RES, DBA, OPS, SRE, REL, FIN, DRL, SUP | the shared layer only |
 
 **Sources:**
 - **Community skills** are copied into `plugins/<name>/` at a pinned commit. Each folder's `SOURCE` file names the upstream repo and commit, and its licence sits next to it.
-- **Official plugins** (`frontend-design`, `document-skills`) come from their marketplaces through `swarm install`.
+- **Marketplace plugins** (`frontend-design`, `document-skills`, `ponytail`) come from their marketplaces through `swarm install`.
 
 **Computer use** controls the real screen, which every worker shares with you. `swarm start` turns it on for the project folder, and every role without `computer-use` on its manifest line is denied it. Workers use Playwright for anything a browser can show.
 
@@ -288,8 +291,9 @@ swarm/
 │   ├── swarm            launcher: start, dashboard, prefix, roster, worker-prompt, worker-flags, install, check
 │   └── swarm-log        appends one event to .swarm/events.jsonl
 ├── plugins/
-│   ├── manifest         which plugins each role loads, and who gets computer use
-│   ├── mcp.json         MCP servers every session gets: tasqx, Playwright, Context7
+│   ├── manifest         which plugins each role loads, and who gets computer use and Playwright
+│   ├── mcp.json         MCP servers every session gets: tasqx, Context7
+│   ├── mcp-playwright.json  Playwright, for the roles with `playwright` in the manifest
 │   ├── settings.json    settings every session gets: no claude.ai connectors, no auto-memory, no co-author line
 │   └── <plugin>/        vendored plugins (SOURCE names the upstream commit) and the kit's own mobile plugin
 ├── prompts/

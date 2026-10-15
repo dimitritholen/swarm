@@ -1,37 +1,45 @@
 # Which plugins each hire loads. `swarm worker-flags <SESSION>` reads this file.
 # One line per role code (FED covers FED-01 and FED-02); _shared applies to every session, ORC-01 included.
-# MCP servers every session gets (tasqx, Playwright, Context7) live in mcp.json, not here: Claude Code skips a
+# MCP servers every session gets (tasqx, Context7) live in mcp.json, not here: Claude Code skips a
 # plugin's server when the user's own config has the same one, even while that config is not loaded.
 # Entries:
 #   <name>             a plugin folder next to this file (vendored ones name their upstream in SOURCE)
 #   <plugin>@<market>  an installed marketplace plugin (`swarm install` installs missing ones)
 #   computer-use       allow Claude Code's built-in computer-use server; every other role is denied it
+#   playwright         add the headless browser from mcp-playwright.json; only roles that must see a page get it
+# caveman (_shared) keeps agent-to-agent output terse. ponytail goes to the roles that devise tasks (ORC, PLN, PRD,
+# ARC) and the builders, so neither the plan nor the code grows what the goal does not need.
 # Roles not listed get _shared only. Edit freely: the next hire picks it up.
 
-_shared
+_shared caveman
 
-PRD     product-management
+ORC     ponytail@ponytail
+PLN     ponytail@ponytail
+ARC     ponytail@ponytail
+
+PRD     product-management ponytail@ponytail
 BIZ     product-management
 UXR     design
 LEG     legal
 
-UXD     ui-ux-pro-max design frontend-design@claude-plugins-official computer-use
-VIS     ui-ux-pro-max computer-use
+UXD     ui-ux-pro-max design frontend-design@claude-plugins-official computer-use playwright
+VIS     ui-ux-pro-max computer-use playwright
 UXW     design
 SEC     insecure-defaults supply-chain-risk-auditor
 
-DEV     superpowers
-FED     superpowers ui-ux-pro-max frontend-design@claude-plugins-official computer-use
-MOB     superpowers mobile computer-use
-INT     superpowers
-DAT     superpowers
-MLE     superpowers
+DEV     superpowers ponytail@ponytail
+FED     superpowers ui-ux-pro-max frontend-design@claude-plugins-official computer-use playwright ponytail@ponytail
+MOB     superpowers mobile computer-use ponytail@ponytail
+INT     superpowers ponytail@ponytail
+DAT     superpowers ponytail@ponytail
+MLE     superpowers ponytail@ponytail
 
 REV     differential-review
-QA      property-based-testing mutation-testing computer-use
-TST     computer-use
-PEN     static-analysis fp-check
-A11     design computer-use
+QA      property-based-testing mutation-testing computer-use playwright
+TST     computer-use playwright
+PEN     static-analysis fp-check playwright
+A11     design computer-use playwright
+PRF     playwright
 
 WRI     document-skills@anthropic-agent-skills
 MKT     marketing-skills

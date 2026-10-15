@@ -1,0 +1,11 @@
+{
+  "description": "Inject the caveman rules at every session start, so no session has to be asked to turn it on",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [{ "type": "command", "command": "awk 'n >= 2; /^---$/ { n++ }' \"${CLAUDE_PLUGIN_ROOT}/skills/caveman/SKILL.md\"" }]
+      }
+    ]
+  }
+}

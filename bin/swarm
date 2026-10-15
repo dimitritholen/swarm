@@ -13,10 +13,11 @@ role_of() { r=${1%-[0-9]*}; echo "${r##*-}"; }
 # ponytail: output is word-split by the caller's $(...), so the kit path must not contain spaces.
 manifest_entries() { awk -v r="$(role_of "$1")" '$1 == "_shared" || $1 == r { for (i = 2; i <= NF; i++) print $i }' "$kit/plugins/manifest"; }
 worker_flags() {
-  cu=0 dirs="" ids=""
+  cu=0 dirs="" ids="" mcp="$kit/plugins/mcp.json"
   for p in $(manifest_entries "$1"); do
     case $p in
       computer-use) cu=1 ;;
+      playwright) mcp="$mcp $kit/plugins/mcp-playwright.json" ;;
       # Marketplace plugins are switched on by id in --settings; a --plugin-dir load would name them after their cache folder.
       *@*) ids="$ids $p"
            jq -e --arg p "$p" '.plugins[$p]' ~/.claude/plugins/installed_plugins.json >/dev/null 2>&1 || echo "swarm: $p is not installed, run: swarm install" >&2 ;;
@@ -27,7 +28,7 @@ worker_flags() {
   settings=$(jq -c '. + {enabledPlugins: ($ARGS.positional | map({(.): true}) | add // {})}' "$kit/plugins/settings.json" --args $ids)
   # --disallowedTools and --mcp-config take several values, so each is followed by another flag that ends it.
   [ $cu = 1 ] || printf -- '--disallowedTools mcp__computer-use '
-  echo "--mcp-config $kit/plugins/mcp.json --setting-sources project,local --settings $settings --no-chrome$dirs"
+  echo "--mcp-config $mcp --setting-sources project,local --settings $settings --no-chrome$dirs"
 }
 # Per-project entries in ~/.claude.json: trust the folder (a background session cannot show the trust prompt), and switch
 # on computer-use, a built-in server that worker_flags denies per role.
@@ -95,11 +96,12 @@ case "${1:-start}" in
   install)       # Install the marketplace plugins plugins/manifest names. A plugin you did not have stays disabled for your own
                  # sessions: workers switch it on per session. Also fetches the pinned MCP packages once, so hires start fast.
                  jq -e '."anthropic-agent-skills"' ~/.claude/plugins/known_marketplaces.json >/dev/null 2>&1 || claude plugin marketplace add anthropics/skills
+                 jq -e '.ponytail' ~/.claude/plugins/known_marketplaces.json >/dev/null 2>&1 || claude plugin marketplace add DietrichGebert/ponytail
                  for p in $(awk '!/^#/ { for (i = 2; i <= NF; i++) if ($i ~ /@/) print $i }' "$kit/plugins/manifest" | sort -u); do
                    if jq -e --arg p "$p" '.plugins[$p]' ~/.claude/plugins/installed_plugins.json >/dev/null 2>&1; then echo "ok  $p"
                    else claude plugin install "$p" && claude plugin disable "$p" --scope user; fi
                  done
-                 for pkg in $(jq -r '.. | .args? // empty | map(select(test("^@?[a-z0-9-]+(/[a-z0-9-]+)?@[0-9]"))) | .[]' "$kit/plugins/mcp.json" "$kit"/plugins/*/.mcp.json); do
+                 for pkg in $(jq -r '.. | .args? // empty | map(select(test("^@?[a-z0-9-]+(/[a-z0-9-]+)?@[0-9]"))) | .[]' "$kit"/plugins/mcp*.json "$kit"/plugins/*/.mcp.json); do
                    npm cache add "$pkg" >/dev/null 2>&1 && echo "ok  $pkg" || echo "swarm: could not fetch $pkg" >&2
                  done ;;
   check)         # Start each role headless (one haiku call each) and compare what loaded with plugins/manifest: exactly its
@@ -110,11 +112,12 @@ case "${1:-start}" in
                    # shellcheck disable=SC2046
                    (cd "$tmp" && claude -p ok --model haiku --max-turns 1 --no-session-persistence --output-format stream-json --verbose \
                       $(worker_flags "$r-01" 2>/dev/null) </dev/null 2>/dev/null | grep -m1 '"subtype":"init"' > "$tmp/$r.json")
-                   want=$(for p in $(manifest_entries "$r-01"); do case $p in (computer-use) ;; (*@*) echo "$p" ;; (*) echo "$p@inline" ;; esac; done | sort | tr '\n' ' ')
+                   want=$(for p in $(manifest_entries "$r-01"); do case $p in (computer-use|playwright) ;; (*@*) echo "$p" ;; (*) echo "$p@inline" ;; esac; done | sort | tr '\n' ' ')
                    got=$(jq -r '.plugins[].source | select(endswith("@builtin") | not)' "$tmp/$r.json" 2>/dev/null | sort | tr '\n' ' ')
                    mcp=$(jq -r '[.mcp_servers[] | "\(.name)=\(.status)"] | join(" ")' "$tmp/$r.json" 2>/dev/null)
                    need=$(for p in $(manifest_entries "$r-01") ""; do [ -f "$kit/plugins/$p/.mcp.json" ] && jq -r --arg p "$p" 'keys[] | "plugin:\($p):\(.)"' "$kit/plugins/$p/.mcp.json"; done
-                          jq -r '.mcpServers | keys[]' "$kit/plugins/mcp.json")
+                          jq -r '.mcpServers | keys[]' "$kit/plugins/mcp.json"
+                          if manifest_entries "$r-01" | grep -qx playwright; then jq -r '.mcpServers | keys[]' "$kit/plugins/mcp-playwright.json"; fi)
                    bad=$(for s in $need; do case " $mcp " in (*" $s=connected "*) ;; (*) echo "$s" ;; esac; done | tr '\n' ' ')
                    extra=$(jq -r --arg need " $(echo $need) " '.mcp_servers[] | select(.name as $n | $need | contains(" \($n) ") | not) | .name' "$tmp/$r.json" 2>/dev/null | tr '\n' ' ')
                    # Nothing personal leaks in: no skill from ~/.claude/skills, no auto-memory (tasqx is the swarm's memory).
