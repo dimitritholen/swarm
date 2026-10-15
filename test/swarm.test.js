@@ -132,3 +132,30 @@ test('every hire trusts the folder again, after another process dropped it', () 
   assert.equal(p.hasTrustDialogAccepted, true);
   assert.deepEqual(p.enabledMcpServers, ['computer-use']);
 });
+
+test('release ends a worker, its child processes and what it detached, and nothing else', async () => {
+  const cfg = tmp(), bin = tmp(), dir = tmp();
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "$*" >> "${bin}/calls"\n`, { mode: 0o755 });
+  const sid = 'test-' + process.pid + '-aaaa', other = 'test-' + process.pid + '-bbbb';
+  const node = (id) => spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore', env: Object.assign({}, process.env, { CLAUDE_CODE_SESSION_ID: id }) });
+  const session = spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' });   // the session, with an attached child
+  const detached = node(sid), foreign = node(other), bystander = spawn('sleep', ['60'], { stdio: 'ignore' });
+  const alive = (p) => { try { process.kill(p.pid, 0); return true; } catch (e) { return false; } };
+  try {
+    await new Promise((r) => setTimeout(r, 500));
+    const child = +execFileSync('pgrep', ['-P', String(session.pid)], { encoding: 'utf8' }).trim();
+    const agents = path.join(cfg, 'agents.json');
+    fs.writeFileSync(agents, JSON.stringify([{ name: 'p-DEV-01', id: 'abcd1234', pid: session.pid, sessionId: sid, startedAt: 1 }]));
+    const r = run(['release', 'DEV-01'], { cwd: dir, env: env(cfg, { SWARM_PREFIX: 'p', SWARM_AGENTS: agents, PATH: bin + ':' + process.env.PATH }) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /released p-DEV-01: \d+ processes ended/);
+    assert.equal(fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim(), 'stop abcd1234');
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(!alive(session) && !alive({ pid: child }), 'the session tree is gone');
+    assert.ok(!alive(detached), 'the detached process with its session id is gone');
+    assert.ok(alive(foreign), 'another session\'s process lives');
+    assert.ok(alive(bystander), 'an unrelated process lives');
+    assert.match(run(['release', 'p-DEV-01'], { cwd: dir, env: env(cfg, { SWARM_PREFIX: 'p', SWARM_AGENTS: agents, PATH: bin + ':' + process.env.PATH }) }).stdout, /released p-DEV-01:/, 'the full name works too');
+    assert.match(run(['release', 'ORC-01'], { cwd: dir, env: env(cfg, { SWARM_PREFIX: 'p', SWARM_AGENTS: agents }) }).stderr, /ORC-01 is not released/);
+  } finally { for (const p of [session, detached, foreign, bystander]) { try { process.kill(p.pid, 'SIGKILL'); } catch (e) {} } }
+});

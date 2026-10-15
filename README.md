@@ -93,6 +93,7 @@ In nodeterm, add a **Browser** node and point it at that URL.
 | `swarm worker-prompt [SESSION]` | Prints the shared worker prompt, plus that role's add-on if it has one |
 | `swarm worker-flags SESSION` | Prints the flags that give a session its tools: isolation, the shared MCP servers and the role's plugins. Refuses a switched-off role or a hire beyond `max-agents`, with a reason on stderr and an option that makes `claude` fail, so the hire never starts without its flags. |
 | `swarm wake SESSION "<message>"` | Resumes a worker whose background session has ended, under the same session id and with its context, and hands it the message. ORC-01 uses it instead of hiring again. |
+| `swarm release SESSION` | Stops a worker and every process it left running: its own process tree, plus whatever it detached (a dev server, a build, a background command), found by the `CLAUDE_CODE_SESSION_ID` Claude Code puts in each tool command's environment. TERM first, KILL after 5 seconds. Works on a session that already ended by itself. `claude stop` alone leaves those processes behind. ORC-01 is not released this way. |
 | `swarm verify` | Checks this project's replay log against tasqx, git and `.swarm/artifacts/`, using the dashboard's own rules. Prints a JSON summary and exits 1 on any issue. |
 | `swarm install` | Installs the marketplace plugins in `plugins/manifest` (left disabled for your own sessions) and pre-fetches the pinned MCP packages |
 | `swarm check [ROLE...]` | Starts each role headless (one haiku call each) and fails if it loads a plugin, MCP server, skill or memory it should not, or misses one it should |
@@ -121,7 +122,7 @@ claude --bg $(swarm worker-flags DEV-01) -n my-idea-DEV-01 --model sonnet --effo
   "You are my-idea-DEV-01, Backend engineer. Strong at: … Your orchestrator is my-idea-ORC-01. …"
 ```
 
-It hires only the roles the plan needs and stops them with `claude stop <id>` when their work is done.
+It hires only the roles the plan needs and releases them with `swarm release <SESSION>` when their work is done.
 
 **Tools and skills.** Every session, ORC-01 included, starts from a clean setup. `swarm worker-flags` removes everything personal:
 - your plugins and skills
@@ -337,6 +338,7 @@ swarm/
 - Computer use is switched on per folder in `~/.claude.json`. A Claude session that is running at that moment can write the file back without it. `swarm start` sets it again on every start.
 - Every session costs memory: three swarms side by side ran 14 sessions plus builds and browsers. The memory gate and the guard keep a machine usable, but a paused swarm waits. On a small machine, run swarms one after another, or set `swarm config max-agents`.
 - The guard stops sessions with SIGSTOP. If the guard is killed with `kill -9`, it cannot resume them: `swarm config` lists the paused swarms, and `swarm guard` started again resumes them once memory allows.
+- `swarm release` and the guard find detached processes by their environment. macOS hides the environment of its own binaries (`sleep`, `tail`, `zsh`), so a detached `tail -f` outlives a release; node, cargo, rustc, go and browsers do not.
 - Many workers starting at once can trip over npx's shared cache. `swarm install` pre-fetches the pinned MCP packages. If a server still fails, clear its folder in `~/.npm/_npx`.
 - Language servers (LSP) are not set up, because none are installed here. To add them, install the binary (for example `typescript-language-server`), then add `typescript-lsp@claude-plugins-official` to a role in `plugins/manifest`.
 - A background worker session ends about two minutes after its last reply, and a message sent to an ended session is lost. ORC-01 checks `ListAgents` first and wakes an ended worker with `swarm wake`, which keeps its context. With `SWARM_BG=1` the same holds for ORC-01: a worker that finds it gone wakes it with `swarm wake ORC-01 "<message>"`.
