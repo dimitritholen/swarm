@@ -80,7 +80,7 @@ In nodeterm, add a **Browser** node and point it at that URL.
 
 | Command | What it does |
 |---------|--------------|
-| `swarm ["<idea>"]` / `swarm start ["<idea>"]` | Starts `<prefix>-ORC-01` in the current folder, with the idea as its first message. Creates a git repo with a first commit if there is none, keeps `.swarm/` out of git, and trusts the folder for Claude Code. Refuses when this project's ORC-01 is already running. With `SWARM_BG=1`, ORC-01 starts as a background session (`claude attach <prefix>-ORC-01` opens it). |
+| `swarm ["<idea>"]` / `swarm start ["<idea>"]` | Starts `<prefix>-ORC-01` in the current folder, with the idea as its first message. Creates a git repo with a first commit if there is none, keeps `.swarm/` out of git, and trusts the folder for Claude Code. Refuses when this project's ORC-01 is already running, or when the tasqx project of this prefix is archived from an earlier run (tasqx cannot delete a project, so use another folder name or `SWARM_PREFIX`). With `SWARM_BG=1`, ORC-01 starts as a background session (`claude attach <prefix>-ORC-01` opens it). |
 | `swarm help` | Prints usage |
 | `swarm dashboard [port]` | Serves the live dashboard for this folder, on the first free port from 8765 up unless you give one |
 | `swarm prefix` | Prints this folder's session prefix |

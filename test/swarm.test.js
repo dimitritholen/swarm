@@ -112,3 +112,13 @@ echo "backgrounded · ok"`, { mode: 0o755 });
   const cfg = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8'));
   assert.equal(cfg.projects[fs.realpathSync(dir)].hasTrustDialogAccepted, true);
 });
+
+test('start refuses a prefix whose tasqx project is archived from an earlier run', () => {
+  const bin = tmp(), dir = path.join(tmp(), 'oldrun'); fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(bin, 'claude'), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh\necho '{"projects":[{"name":"oldrun","archived":true},{"name":"other","archived":false}]}'\n`, { mode: 0o755 });
+  const r = run(['go'], { cwd: dir, env: env(tmp(), { PATH: bin + ':' + process.env.PATH }) });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /tasqx project oldrun is archived from an earlier run/);
+  assert.ok(!fs.existsSync(path.join(dir, '.git')), 'refused before touching the folder');
+});

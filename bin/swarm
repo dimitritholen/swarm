@@ -142,6 +142,10 @@ start() {
   # One orchestrator per project: a second `swarm` in the same folder would start a rival ORC-01.
   if claude agents --json 2>/dev/null | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null; then
     echo "swarm: $prefix-ORC-01 is already running (claude agents lists it). Open it with: claude attach $prefix-ORC-01" >&2; exit 1; fi
+  # The tasqx project carries the prefix. An archived one is an earlier run: tasqx cannot delete it, and a new swarm
+  # would either revive its tasks and rulings or work under another name the dashboard does not read.
+  if command -v tasqx >/dev/null && tasqx projects --all --json 2>/dev/null | jq -e --arg n "$prefix" '.. | objects | select(.name? == $n and .archived == true)' >/dev/null; then
+    echo "swarm: tasqx project $prefix is archived from an earlier run. Start from a folder with another name, or set SWARM_PREFIX=<new name>" >&2; exit 1; fi
   link_dashboard
   # Workers need a git repo with a commit for worktrees. Keep the swarm log out of git, without touching .gitignore.
   git rev-parse --verify -q HEAD >/dev/null 2>&1 || { git init -q 2>/dev/null; git commit -q --allow-empty -m "init"; }
