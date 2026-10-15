@@ -714,6 +714,7 @@ details>summary:hover{color:var(--accent)}
                 <template data-k="for" list="{{sel.findings}}" as="f" hint-placeholder-count="2">
                   <li style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px">
                     <span class="badge" style="margin-top: 1px; color: {{f.color}}; background: color-mix(in srgb, {{f.color}} 13%, transparent); font-family: var(--mono)">{{f.sev}}</span>
+                    <template data-k="if" value="{{f.isUx}}" hint-placeholder-val="{{ false }}"><span class="badge" title="Usability: friction a user hits, with a proposed improvement" style="margin-top: 1px; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); font-family: var(--mono)">ux</span></template>
                     <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; line-height: 1.5">{{f.what}}</span><template data-k="if" value="{{f.hasWhere}}" hint-placeholder-val="{{ false }}"><span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{f.where}}</span></template></span>
                     <span class="nw" style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{f.by}} · {{f.stage}}</span>
                   </li>
@@ -958,7 +959,7 @@ const Component = {
     };
     const addFindings = (t, list, by, stage) => (list || []).forEach((f) => {
       if (typeof f === 'string') { const m = /^(\w+):\s*(.*)$/.exec(f); t.findings.push({ sev: m ? m[1] : 'note', what: m ? m[2] : f, where: '', by: by, stage: stage }); return; }
-      t.findings.push({ sev: f.sev || f.severity || 'note', what: f.what || f.issue || '', where: f.where || (f.file ? f.file + (f.line ? ':' + f.line : '') : ''), by: by, stage: stage });
+      t.findings.push({ sev: f.sev || f.severity || 'note', kind: f.kind || '', what: f.what || f.issue || '', where: f.where || (f.file ? f.file + (f.line ? ':' + f.line : '') : ''), by: by, stage: stage });
     });
     for (const e of events) {
       const d = e.data || {};
@@ -1536,7 +1537,7 @@ class Component extends DCLogic {
       });
       const pN = checks.filter((c) => c.passed).length; const fN = checks.filter((c) => c.failed).length;
       const sevColor = (sv) => ['blocker', 'critical', 'high', 'major'].indexOf(sv) !== -1 ? 'var(--danger)' : (['minor', 'medium', 'low'].indexOf(sv) !== -1 ? 'var(--warn)' : 'var(--muted)');
-      const findings = t.findings.map((f) => ({ sev: f.sev, what: f.what, where: f.where, hasWhere: !!f.where, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
+      const findings = t.findings.map((f) => ({ sev: f.sev, isUx: f.kind === 'ux', what: f.what, where: f.where, hasWhere: !!f.where, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
       const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
       const events = t.events.slice().reverse().map((e) => {
         const a = sid(e.actor); const d = e.data || {};

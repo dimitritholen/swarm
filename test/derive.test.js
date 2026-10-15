@@ -130,3 +130,11 @@ test('a verdict after task_complete does not move a done task', () => {
   assert.equal(t.lane, 'done');
   assert.equal(t.checkState['1'], 'pass');
 });
+
+test('a finding keeps its kind, so ux findings get their own label', () => {
+  const log = [
+    { ts: '2026-10-15T10:00:00Z', actor: 'x-QA-01', type: 'review_pass', task: 7, data: { findings: [{ severity: 'major', kind: 'ux', what: 'no way back from settings' }, { severity: 'minor', what: 'typo' }] } },
+  ].map((e) => JSON.stringify(e)).join('\n');
+  const f = D.derive(D.parseJsonl(log)).tasks[7].findings;
+  assert.equal(f.map((x) => x.kind).join(','), 'ux,');
+});
