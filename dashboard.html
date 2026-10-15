@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
+<link rel="icon" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" role="img" aria-label="Swarm"%3E%3Cg transform="translate%282.5 8%29"%3E%3Cpath fill="%23ca7c64" d="M4 0H28V8H31V12H28V15H26V20H24V15H22V20H20V15H12V20H10V15H8V20H6V15H4V12H0V8H4Z"/%3E%3Cpath fill="%2330251f" d="M8 4H10V8H8Z M22 4H24V8H22Z"/%3E%3C/g%3E%3C/svg%3E'>
 <title>Swarm dashboard</title>
 <style>
 @font-face{font-family:'Schibsted Grotesk';font-weight:400;font-display:swap;src:url(fonts/schibsted-grotesk-latin-400-normal.woff2) format('woff2')}
@@ -23,6 +23,7 @@ body{margin:0}
   --l-backlog:#8C95A6;--l-doing:#6EA8FF;--l-review:#B49CFF;--l-test:#F0B35B;--l-done:#5FD39A;
   --ag-orc:#9AA8FF;--ag-orc-bg:rgba(154,168,255,.16);--ag-disc:#C79BFF;--ag-disc-bg:rgba(199,155,255,.14);--ag-des:#F28CB8;--ag-des-bg:rgba(242,140,184,.14);--ag-build:#4FD1C5;--ag-build-bg:rgba(79,209,197,.14);--ag-qual:#F0B35B;--ag-qual-bg:rgba(240,179,91,.15);--ag-ops:#7DB7FF;--ag-ops-bg:rgba(125,183,255,.14);--ag-docs:#B9CC6E;--ag-docs-bg:rgba(185,204,110,.14);
   --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --swarm-ink:#fff0c7;--swarm-coral:#ca7c64;
   color-scheme:dark;
 }
 .sw[data-theme="light"]{
@@ -32,6 +33,7 @@ body{margin:0}
   --live:#16834F;--warn:#A86400;--danger:#C2410C;--quiet:#7A808B;
   --l-backlog:#677083;--l-doing:#2563EB;--l-review:#7C4DDB;--l-test:#A86400;--l-done:#16834F;
   --ag-orc:#3B4FD8;--ag-orc-bg:rgba(59,79,216,.11);--ag-disc:#7A3FC8;--ag-disc-bg:rgba(122,63,200,.10);--ag-des:#B0306E;--ag-des-bg:rgba(176,48,110,.10);--ag-build:#0B7F75;--ag-build-bg:rgba(11,127,117,.11);--ag-qual:#A86400;--ag-qual-bg:rgba(168,100,0,.12);--ag-ops:#1F63C4;--ag-ops-bg:rgba(31,99,196,.10);--ag-docs:#5C7012;--ag-docs-bg:rgba(92,112,18,.11);
+  --swarm-ink:#292521;
   color-scheme:light;
 }
 .sw *{box-sizing:border-box}
@@ -102,15 +104,22 @@ details>summary:hover{color:var(--accent)}
   <!-- ===== Header ===== -->
   <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--surface)">
     <div style="display: flex; align-items: center; gap: 12px">
-      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-        <rect x="0.5" y="0.5" width="27" height="27" rx="7" stroke="var(--line-strong)"></rect>
-        <path d="M14 8 L8.5 18 M14 8 L19.5 18 M8.5 18 H19.5" stroke="var(--faint)" stroke-width="1.2"></path>
-        <circle cx="14" cy="8" r="2.6" fill="var(--accent)"></circle>
-        <circle cx="8.5" cy="18.5" r="2.2" fill="var(--ag-dev)"></circle>
-        <circle cx="19.5" cy="18.5" r="2.2" fill="var(--ag-qa)"></circle>
-      </svg>
+      <h1 style="margin: 0; display: flex">
+        <svg viewBox="0 0 450 112" width="150" height="37" role="img" aria-label="Swarm" style="display: block; color: var(--swarm-ink)">
+        <g transform="translate(7 30) scale(2.65)" fill="var(--swarm-coral, #ca7c64)">
+        <path d="M4 0H28V8H31V12H28V15H26V20H24V15H22V20H20V15H12V20H10V15H8V20H6V15H4V12H0V8H4Z"/>
+        <path d="M8 4H10V8H8Z M22 4H24V8H22Z" fill="#30251f"/>
+        </g>
+        <g transform="translate(102 10) scale(.84 .9)" fill-rule="evenodd" fill="currentColor">
+        <path transform="translate(0 0)" d="M 60 3 L 21 7 L 2 21 L 0 48 L 39 62 L 38 75 L 3 68 L 2 92 L 45 98 L 62 85 L 64 52 L 24 38 L 25 27 L 58 23 Z"/>
+        <path transform="translate(68 0)" d="M 0 5 L 21 0 L 32 56 L 43 27 L 57 24 L 69 61 L 73 1 L 94 6 L 86 91 L 65 99 L 48 62 L 36 97 L 15 91 Z"/>
+        <path transform="translate(163 0)" d="M 29 6 L 53 0 L 78 96 L 55 94 L 50 76 L 26 78 L 21 98 L 0 94 Z M 32 57 L 46 55 L 39 29 Z"/>
+        <path transform="translate(244 0)" d="M 3 3 L 47 5 L 69 23 L 67 49 L 51 62 L 73 92 L 49 99 L 29 68 L 24 68 L 24 97 L 0 98 Z M 25 25 L 25 48 L 40 47 L 46 41 L 46 31 L 40 25 Z"/>
+        <path transform="translate(322 0)" d="M 0 95 L 9 2 L 31 7 L 44 48 L 60 7 L 84 5 L 79 99 L 57 98 L 61 47 L 43 78 L 29 48 L 23 99 Z"/>
+        </g>
+        </svg>
+      </h1>
       <div style="display: flex; align-items: baseline; gap: 10px">
-        <h1 style="margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em">Swarm</h1>
         <span style="font-family: var(--mono); font-size: 13px; color: var(--muted)">{{project.name}}</span>
       </div>
     </div>

@@ -1,4 +1,9 @@
-# Swarm
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/swarm-logo-on-dark.svg">
+    <img src="assets/logo/swarm-logo-on-light.svg" alt="Swarm" width="180" height="45">
+  </picture>
+</h1>
 
 A team of Claude Code agents that takes a project from a one-line idea to a finished, reviewed result on its own. One orchestrator, **ORC-01**, acts as product owner and project manager. It never writes code itself. Instead it:
 
@@ -294,6 +299,7 @@ swarm/
 │   └── roster.md        the 33 roles ORC-01 can hire
 ├── dashboard.html       live view (linked into each project's .swarm/), one file with no build step
 ├── fonts/               the dashboard's two webfonts (OFL), linked next to it
+├── assets/logo/         Swarm logo: adaptive, light- and dark-surface SVGs, PNG fallbacks, icon
 ├── test/                derivation tests for the dashboard: node --test test/
 └── README.md
 
