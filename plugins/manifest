@@ -35,7 +35,7 @@ DAT     superpowers ponytail@ponytail
 MLE     superpowers ponytail@ponytail
 
 REV     differential-review
-QA      property-based-testing mutation-testing computer-use playwright
+QA      property-based-testing mutation-testing design computer-use playwright
 TST     computer-use playwright
 PEN     static-analysis fp-check playwright
 A11     design computer-use playwright

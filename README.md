@@ -142,7 +142,7 @@ It then adds two layers:
 | MOB | superpowers, mobile (mobile-mcp, XcodeBuildMCP), computer use |
 | SEC | Trail of Bits `insecure-defaults`, `supply-chain-risk-auditor` |
 | REV | Trail of Bits `differential-review` |
-| QA | Trail of Bits `property-based-testing`, `mutation-testing`, computer use |
+| QA | Trail of Bits `property-based-testing`, `mutation-testing`, design (`design-critique` on its user walk), computer use |
 | TST | computer use (native apps only; screenshots go through Playwright) |
 | PEN | Trail of Bits `static-analysis` (Semgrep, CodeQL), `fp-check` |
 | PRF, A11 | Lighthouse and pa11y through `npx`, named in their add-ons, with no plugin needed |
