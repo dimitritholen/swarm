@@ -12,5 +12,12 @@ Choices made while building `dashboard.html` from `swarm-dashboard-handoff/`, wh
 8. **The escalation banner hides per escalation.** Closing it stores that escalation's id; a newer escalation shows it again.
 9. **"Waiting" state.** With no events yet the header reads "Waiting" with a still dot, and a notice says how to start the swarm.
 10. **TST gets computer use** in `plugins/manifest` (for native apps only), and its add-on says to screenshot terminal output through Playwright, so nothing else on the user's screen lands in the evidence.
+11. **tasqx owns the backlog fields.** PLN-01 revises tasks in place in tasqx (a retag, a longer title, a new check), while the log's `task_create` is append-only and goes stale. With an export present, the title, role, milestone, dependencies and check list come from tasqx; lanes and check results still come from the log. A check with no result in the log shows its tasqx state, marked "tasqx". Found in the end-to-end run, where #1361 was retagged role-fed → role-qa.
+12. **The native `tasqx export` differs from the handoff fixture.** It has no `tracked_seconds` (tracked time is the sum of the `stop` and `done` timer intervals in the export's `events`), and milestones may be tagged `milestone-1` as well as `m1`. The adapter handles both, and the panel shows the tasqx status, flagged when it disagrees with the lane.
+13. **Only hex commits are commits.** A worker that logs `"commit":"-"` (a spec task) no longer shows "-" as a commit.
+14. **The card's id row wraps** so a long badge ("awaiting reviewer") moves under the id instead of running out of the card. The badge itself still never wraps.
+15. **A completed task stays Done.** A late or duplicate verdict, a `merged`, or an acceptance run's `task_start` after `task_complete` is recorded (checks, findings, activity) but does not move the task back. Only a new `assign`/`reassign` reopens it. Found when PRD-01 logged its m1 acceptance as `review_pass` on merged #1358 and the card jumped from Done to Test.
+16. **Hires and releases of non-session names stay in the activity only.** ORC-01 once released "tipcalc-ORC-01 (dup 49dae7d4)", which would have become a phantom agent.
+17. **"tier:" instead of "↑".** The log says that a hire departed from the roster's model, not in which direction, so the roster no longer draws an up-arrow for a hire that moved down.
 
 Skipped from the spec: the 150 ms fade for a card that changes lane (optional in the spec).

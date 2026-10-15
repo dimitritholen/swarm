@@ -327,7 +327,7 @@ details>summary:hover{color:var(--accent)}
           <div class="scroll" style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 10px 12px">
             <template data-k="for" list="{{lane.tasks}}" as="task" hint-placeholder-count="3">
               <button class="card" data-sel="{{task.sel}}" onClick="{{task.open}}" aria-label="Open task #{{task.id}}: {{task.title}}" style="width: 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 11px; border: 1px solid {{task.border}}; background: var(--surface); box-shadow: var(--card-shadow); text-align: left">
-                <span style="display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0">
+                <span style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; width: 100%; min-width: 0">
                   <span class="nw" style="font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--muted)">#{{task.id}}</span>
                   <template data-k="if" value="{{task.hasUrg}}" hint-placeholder-val="{{ false }}">
                     <span class="nw" title="Urgency {{task.urgency}} (tasqx)" style="display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px">
@@ -531,7 +531,7 @@ details>summary:hover{color:var(--accent)}
                     <span style="display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--faint); min-width: 0">
                       <span class="nw">{{a.role}}</span>
                       <template data-k="if" value="{{a.hasTier}}" hint-placeholder-val="{{ true }}"><span class="nw" style="font-family: var(--mono); padding: 0 6px; border-radius: 5px; border: 1px solid var(--line)">{{a.tier}}</span></template>
-                      <template data-k="if" value="{{a.escalatedTier}}" hint-placeholder-val="{{ false }}"><span title="{{a.tierWhy}}" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--warn)">↑ {{a.tierWhy}}</span></template>
+                      <template data-k="if" value="{{a.escalatedTier}}" hint-placeholder-val="{{ false }}"><span title="{{a.tierWhy}}" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--warn)">tier: {{a.tierWhy}}</span></template>
                     </span>
                   </span>
                 </button>
@@ -969,8 +969,9 @@ const Component = {
         case 'escalate': { const x = { id: d.id || e.ts, e: e, resolved: null }; escalations.push(x); if (t) t.escalations.push(x); break; }
         case 'advice_request': advice.push({ req: e, to: shortId(d.to), ans: null }); if (d.to) agent(d.to, e.ts).pending = 'advice'; break;
         case 'advice': { const who = shortId(e.actor); const open = advice.filter((a) => a.to === who && !a.ans).pop(); if (open) open.ans = e; else advice.push({ req: null, to: who, ans: e }); actor.pending = null; break; }
-        case 'hire': { const a = agent(d.session || e.actor, e.ts); a.full = d.session || a.full; a.hires++; a.status = 'idle'; a.task = null; a.released = null; a.reason = d.reason || ''; a.model = d.model || null; a.effort = d.effort || null; a.why = d.why || ''; a.hiredAt = e.ts; break; }
-        case 'release': if (d.session) { const a = agent(d.session, e.ts); a.status = 'released'; a.task = null; a.released = e.ts; a.pending = null; } break;
+        // A hire or release whose session is not a session name (<prefix>-CODE-NN) stays in the activity only.
+        case 'hire': { if (d.session && !/-[A-Z][A-Z0-9]*-\d+$/.test(d.session)) break; const a = agent(d.session || e.actor, e.ts); a.full = d.session || a.full; a.hires++; a.status = 'idle'; a.task = null; a.released = null; a.reason = d.reason || ''; a.model = d.model || null; a.effort = d.effort || null; a.why = d.why || ''; a.hiredAt = e.ts; break; }
+        case 'release': if (d.session && /-[A-Z][A-Z0-9]*-\d+$/.test(d.session)) { const a = agent(d.session, e.ts); a.status = 'released'; a.task = null; a.released = e.ts; a.pending = null; } break;
         case 'task_create': Object.assign(t, { title: d.title || e.summary, dependsOn: (d.depends_on || []).map(Number), checks: d.checks || [], created: e.ts, createdBy: shortId(e.actor), role: d.role || null, milestone: d.milestone || null }); break;
         case 'assign': case 'reassign':
           if (t) { if (e.type === 'reassign' && t.dev && agents[t.dev] && agents[t.dev].task === t.id) Object.assign(agents[t.dev], { status: 'idle', task: null }); t.dev = shortId(d.to); t.lane = 'doing'; t.sub = t.reviewFails || t.testFails ? 'rework' : 'assigned'; t.ruling = null; }
@@ -978,6 +979,8 @@ const Component = {
         case 'task_start': {
           if (!t) break;
           const who = shortId(e.actor);
+          // Work on a completed task (an acceptance run, a late check) does not reopen it; only a new assign does.
+          if (t.lane === 'done') { actor.status = 'working'; actor.task = t.id; break; }
           if (who === t.reviewer && t.lane === 'review') { t.sub = 'reviewing'; actor.status = 'reviewing'; }
           else if (who === t.tester && t.lane === 'test') { t.sub = 'testing'; actor.status = 'testing'; }
           else { t.lane = 'doing'; t.sub = t.reviewFails || t.testFails ? 'rework' : 'working'; actor.status = 'working'; t.dev = t.dev || who; }
@@ -986,7 +989,7 @@ const Component = {
         case 'delivered': {
           if (!t) break; // a delivery without a task (spec, plan) only shows in the activity of the project
           const m = /@([0-9a-f]{7,40})/.exec(e.summary) || /commit ([0-9a-f]{7,40})/.exec(e.summary);
-          t.commit = (m && m[1]) || d.commit || t.commit;
+          t.commit = (m && m[1]) || (/^[0-9a-f]{7,40}$/.test(d.commit || '') ? d.commit : null) || t.commit;
           t.delivery = { commit: t.commit, summary: e.summary.replace(/\s*@[0-9a-f]+$/, ''), files: d.files || [], verified: d.verified || d.verify || '', by: shortId(e.actor), ts: e.ts };
           addFindings(t, d.findings, shortId(e.actor), 'delivery');
           t.lane = 'review'; t.sub = 'awaiting_review'; Object.assign(actor, { status: 'idle', task: null }); break;
@@ -999,20 +1002,33 @@ const Component = {
           Object.assign(t.checkState, d.checks || {});
           addFindings(t, d.findings, shortId(e.actor), e.type.indexOf('test') === 0 ? 'test' : 'review');
           Object.assign(actor, { status: 'idle', task: null });
+          // A verdict on a task that is already complete (a late or duplicate one) is recorded but does not move it.
+          if (t.lane === 'done') break;
           if (e.type === 'review_pass') { t.lane = 'test'; t.sub = 'awaiting_tester'; }
           else if (e.type === 'test_pass') { t.lane = 'test'; t.sub = 'awaiting_merge'; }
           else { t.lane = 'doing'; t.sub = 'rework'; if (e.type === 'review_fail') t.reviewFails++; else t.testFails++; }
           break;
         }
         case 'test_assign': t.tester = shortId(d.to); t.lane = 'test'; t.sub = 'awaiting_tester'; if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: t.id }); break;
-        case 'merged': if (t) { t.mergedCommit = d.commit || t.commit; t.lane = 'test'; t.sub = 'merged'; } Object.assign(actor, { status: 'idle', task: null }); break;
-        case 'task_complete': t.lane = 'done'; t.sub = 'done'; t.commit = t.mergedCommit || d.commit || t.commit; if (d.reviewer && !t.reviewer) t.reviewer = shortId(d.reviewer); break;
+        case 'merged': if (t && t.lane === 'done') { t.mergedCommit = t.mergedCommit || (/^[0-9a-f]{7,40}$/.test(d.commit || '') ? d.commit : null); Object.assign(actor, { status: 'idle', task: null }); break; } if (t) { t.mergedCommit = (/^[0-9a-f]{7,40}$/.test(d.commit || '') ? d.commit : null) || t.commit; t.lane = 'test'; t.sub = 'merged'; } Object.assign(actor, { status: 'idle', task: null }); break;
+        case 'task_complete': t.lane = 'done'; t.sub = 'done'; t.commit = t.mergedCommit || (/^[0-9a-f]{7,40}$/.test(d.commit || '') ? d.commit : null) || t.commit; if (d.reviewer && !t.reviewer) t.reviewer = shortId(d.reviewer); break;
         default: break; // message and unknown types: activity only
       }
     }
     Object.keys(agents).forEach((k) => { const a = agents[k]; if (project.name && a.full.indexOf(project.name + '-') !== 0) a.full = project.name + '-' + a.id; if (a.pending === 'advice' && a.status === 'idle') a.status = 'advising'; });
     if (agents['ORC-01']) { agents['ORC-01'].status = project.closed ? 'idle' : 'active'; agents['ORC-01'].task = null; agents['ORC-01'].hiredAt = project.started; }
-    Object.keys(tasks).forEach((id) => { tasks[id].tq = tasqx && tasqx[id] ? tasqx[id] : null; });
+    Object.keys(tasks).forEach((id) => {
+      const t = tasks[id]; t.tq = tasqx && tasqx[id] ? tasqx[id] : null;
+      // A task the log does not tag (an older log, or ORC-01 forgot) takes its milestone and role from the tasqx tags.
+      // tasqx owns the backlog and PLN-01 revises it in place, so its title, role, milestone, dependencies and check list
+      // win over the (append-only, possibly stale) task_create. Lanes and check results still come from the log.
+      if (t.tq) {
+        t.title = t.tq.title || t.title; t.role = t.tq.role || t.role; t.milestone = t.tq.milestone || t.milestone;
+        if (t.tq.dependsOn) t.dependsOn = t.tq.dependsOn;
+        const cl = (t.tq.checks || []).slice().sort((x, y) => (x.position || 0) - (y.position || 0)).map((c) => c.body).filter(Boolean);
+        if (cl.length) t.checks = cl;
+      }
+    });
     // Link each decision to the advice that fed it: the latest answer by each advisor before the decision.
     decisions.forEach((dEv) => {
       const adv = ((dEv.data || {}).advised_by || []).map(shortId);
@@ -1029,14 +1045,31 @@ function tasqxAdapter(doc) {
   const list = Array.isArray(doc) ? doc : (doc && Array.isArray(doc.tasks) ? doc.tasks : []);
   const dur = (iso) => { if (!iso) return ''; const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/.exec(iso); if (!m) return iso; const d = +(m[1] || 0), h = +(m[2] || 0) + d * 24, mi = +(m[3] || 0); return (h ? h + 'h' : '') + (mi ? mi + 'm' : (h ? '' : '0m')); };
   const secs = (s) => { s = s || 0; const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? h + 'h' + (m ? m + 'm' : '') : m + 'm'; };
+  // A native export has no tracked total per task: it is the sum of the timer intervals in the export's events
+  // (a `stop` carries the interval as `tracked`, a `done` while the timer runs closes the open interval).
+  const isoSecs = (iso) => { const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$/.exec(iso || ''); return m ? ((+(m[1] || 0) * 24 + +(m[2] || 0)) * 60 + +(m[3] || 0)) * 60 + +(m[4] || 0) : 0; };
+  const byUuid = {}; list.forEach((t) => { if (t.id) byUuid[t.id] = t.short_id; });
+  const timed = {}, running = {};
+  ((doc && doc.events) || []).forEach((e) => {
+    const id = byUuid[e.entity_id]; const p = e.payload || {}; if (id == null) return;
+    if (e.op === 'start') running[id] = true;
+    if (e.op === 'stop') { timed[id] = (timed[id] || 0) + isoSecs(p.tracked); running[id] = false; }
+    if (e.op === 'done') { running[id] = false; if (p.interval_started && p.completed) timed[id] = (timed[id] || 0) + Math.max(0, (Date.parse(p.completed) - Date.parse(p.interval_started)) / 1000); }
+  });
   const out = {};
   list.forEach((t) => {
     if (t.short_id == null) return;
+    const ms = (t.tags || []).map((g) => /^(?:m|milestone-?)(\d+)$/.exec(g)).find(Boolean);
     out[t.short_id] = {
       priority: t.priority || null,
       urgency: typeof t.urgency === 'number' ? t.urgency : 0,
-      tags: (t.tags || []).filter((g) => !/^role-/.test(g) && !/^m\d+$/.test(g)).map((g) => (g.charAt(0) === '+' ? g : '+' + g)),
-      estimate: dur(t.estimate), tracked: secs(t.tracked_seconds),
+      // role-* and milestone tags (m1, milestone-1) are dropped: the event log already carries them.
+      tags: (t.tags || []).filter((g) => !/^role-/.test(g) && !/^(m|milestone-?)\d+$/.test(g)).map((g) => (g.charAt(0) === '+' ? g : '+' + g)),
+      status: t.status || null, title: t.title || '',
+      dependsOn: Array.isArray(t.depends_on) ? t.depends_on.map((u) => (typeof u === 'number' ? u : byUuid[u])).filter((x) => x != null).map(Number) : null,
+      milestone: ms ? 'm' + ms[1] : null,
+      role: (t.tags || []).filter((g) => /^role-/.test(g))[0] || null,
+      estimate: dur(t.estimate), tracked: secs(t.tracked_seconds != null ? t.tracked_seconds : timed[t.short_id]) + (running[t.short_id] ? ' · timer running' : ''),
       due: t.due ? t.due.slice(0, 10) : null,
       annotations: (t.annotations || []).map((a) => ({ body: a.body, created: a.created })),
       checks: t.checks || []
@@ -1250,6 +1283,12 @@ class Component extends DCLogic {
     const STAGE = { delivered: ['delivery', 'var(--l-review)'], review_pass: ['review', 'var(--l-done)'], review_fail: ['review', 'var(--danger)'], test_pass: ['test', 'var(--l-done)'], test_fail: ['test', 'var(--danger)'], blocked: ['blocked', 'var(--danger)'] };
     const stageOf = (a) => STAGE[a.type] || [a.type === 'task_start' || a.type === 'message' ? (a.by && byId && AG[a.by] && AG[a.by].key === 'qual' ? 'test' : 'progress') : a.type, 'var(--muted)'];
     const openLb = (taskId, i) => () => this.setState({ lb: { task: taskId, i: i } });
+    // A check's result: the latest review/test verdict in the log, else its state in tasqx (same position).
+    const checkStateOf = (t, i) => {
+      if (t.checkState[String(i + 1)]) return t.checkState[String(i + 1)];
+      const c = hasTasqx && t.tq ? (t.tq.checks || []).slice().sort((x, y) => (x.position || 0) - (y.position || 0))[i] : null;
+      return c ? ({ passed: 'pass', failed: 'fail' })[c.state] || null : null;
+    };
     const subOf = (t) => {
       if (isWaiting(t)) return null;
       if (t.escalations.some((x) => !x.resolved)) return { label: 'waiting on you', color: 'var(--danger)' };
@@ -1283,8 +1322,9 @@ class Component extends DCLogic {
           if (t.reviewer) people.push(person(t.reviewer, 'reviewer'));
           if (t.tester) people.push(person(t.tester, 'tester'));
           const n = t.checks.length;
-          const passed = Object.keys(t.checkState).filter((k) => t.checkState[k] === 'pass').length;
-          const failed = Object.keys(t.checkState).filter((k) => t.checkState[k] === 'fail').length;
+          const states = t.checks.map((c, i) => checkStateOf(t, i));
+          const passed = states.filter((x) => x === 'pass').length;
+          const failed = states.filter((x) => x === 'fail').length;
           const sub = subOf(t);
           const tags = hasTasqx && t.tq ? t.tq.tags : [];
           const bl = blocksOf(t);
@@ -1455,7 +1495,8 @@ class Component extends DCLogic {
         meta.push(row('urgency', { isUrg: true, fromTasqx: true, prio: tq.priority, prioColor: prioColor(tq.priority), value: tq.urgency.toFixed(1), pct: urgPct(tq.urgency), color: urgColor(tq.urgency) }));
         meta.push(row('tags', { isTags: true, fromTasqx: true, tags: tq.tags }));
         meta.push(text('estimate', tq.estimate, { font: 'var(--mono)', fromTasqx: true, hasSub: true, sub: 'tracked ' + tq.tracked }));
-        meta.push(tq.due ? text('due', tq.due, { font: 'var(--mono)', fromTasqx: true, color: 'var(--danger)', hasSub: true, sub: 'overdue' }) : none('due'));
+        meta.push(tq.due ? text('due', tq.due, { font: 'var(--mono)', fromTasqx: true, color: tq.due < new Date().toISOString().slice(0, 10) ? 'var(--danger)' : 'inherit', hasSub: tq.due < new Date().toISOString().slice(0, 10), sub: 'overdue' }) : none('due'));
+        if (tq.status) meta.push(text('status', tq.status, { font: 'var(--mono)', fromTasqx: true, color: (tq.status === 'done') !== (t.lane === 'done') ? 'var(--warn)' : 'inherit', hasSub: (tq.status === 'done') !== (t.lane === 'done'), sub: 'differs from the log' }));
       }
       meta.push(agentRow('builder', t.dev, 'Unassigned'));
       meta.push(agentRow('reviewer', t.reviewer, 'Not yet'));
@@ -1474,16 +1515,20 @@ class Component extends DCLogic {
 
       const cs = { unrecorded: { color: 'var(--line-strong)', fill: 'transparent', tc: 'var(--faint)' }, open: { color: 'var(--line-strong)', fill: 'transparent', tc: 'var(--faint)' }, pass: { color: 'var(--l-done)', fill: 'var(--l-done)', tc: 'var(--faint)' }, fail: { color: 'var(--danger)', fill: 'var(--danger)', tc: 'var(--danger)' } };
       const results = t.events.filter((e) => /^(review|test)_(pass|fail)$/.test(e.type));
+      const tqChecks = tq ? (tq.checks || []).slice().sort((x, y) => (x.position || 0) - (y.position || 0)) : [];
       const checks = t.checks.map((body, i) => {
         const k = String(i + 1);
-        const st = t.checkState[k] || (t.lane === 'done' ? 'unrecorded' : 'open');
+        // No result in the log: fall back to the check's state in tasqx (same position), marked as coming from tasqx.
+        const tqc = tq && tqChecks[i]; const tqSt = tqc ? ({ passed: 'pass', failed: 'fail' })[tqc.state] : null;
+        const st = t.checkState[k] || tqSt || (t.lane === 'done' ? 'unrecorded' : 'open');
         const last = results.filter((e) => e.data && e.data.checks && e.data.checks[k]).pop();
-        return { n: i + 1, body: body, state: st, passed: st === 'pass', failed: st === 'fail', color: cs[st].color, fill: cs[st].fill, textColor: cs[st].tc, stateText: st === 'open' ? 'open' : (st === 'unrecorded' ? 'no result recorded' : st + (last ? ' · ' + sid(last.actor) + ' · ' + last.type.split('_')[0] : '')) };
+        const fromTq = !t.checkState[k] && !!tqSt;
+        return { n: i + 1, body: body, state: st, passed: st === 'pass', failed: st === 'fail', color: cs[st].color, fill: cs[st].fill, textColor: cs[st].tc, stateText: st === 'open' ? 'open' : (st === 'unrecorded' ? 'no result recorded' : st + (fromTq ? ' · tasqx' + (tqc.evidence ? ' · ' + tqc.evidence : '') : (last ? ' · ' + sid(last.actor) + ' · ' + last.type.split('_')[0] : ''))) };
       });
       const pN = checks.filter((c) => c.passed).length; const fN = checks.filter((c) => c.failed).length;
       const sevColor = (sv) => ['blocker', 'critical', 'high', 'major'].indexOf(sv) !== -1 ? 'var(--danger)' : (['minor', 'medium', 'low'].indexOf(sv) !== -1 ? 'var(--warn)' : 'var(--muted)');
       const findings = t.findings.map((f) => ({ sev: f.sev, what: f.what, where: f.where, hasWhere: !!f.where, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
-      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)' };
+      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
       const events = t.events.slice().reverse().map((e) => {
         const a = sid(e.actor); const d = e.data || {};
         const rest = Object.assign({}, d); delete rest.text; delete rest.to; delete rest.artifacts;

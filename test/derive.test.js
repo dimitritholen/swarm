@@ -88,3 +88,45 @@ test('malformed lines are skipped, unknown types are kept as activity', () => {
   assert.equal(m.tasks[1].events.length, 2);
   assert.equal(m.agents['DEV-01'].role, 'Backend engineer');
 });
+
+test('tasqx adapter on a native export: tracked time from timer events, milestone and role tags', () => {
+  const doc = {
+    tasks: [{ id: 'u1', short_id: 7, status: 'done', priority: 'H', urgency: 6, tags: ['milestone-1', 'role-dev', 'cli'], estimate: 'PT1H', checks: [{ body: 'a', state: 'passed', position: 0 }], annotations: [] }],
+    events: [
+      { entity_id: 'u1', op: 'stop', payload: { tracked: 'PT1M' } },
+      { entity_id: 'u1', op: 'done', payload: { interval_started: '2026-10-15T08:00:00Z', completed: '2026-10-15T08:30:00Z' } },
+      { entity_id: 'other', op: 'stop', payload: { tracked: 'PT9H' } }
+    ]
+  };
+  const tq = D.tasqxAdapter(doc);
+  assert.equal(tq[7].tracked, '31m');
+  assert.deepEqual([...tq[7].tags], ['+cli']);
+  assert.equal(tq[7].milestone, 'm1');
+  assert.equal(tq[7].role, 'role-dev');
+  assert.equal(tq[7].status, 'done');
+  const m = D.derive(D.parseJsonl('{"ts":"2026-10-15T08:00:00Z","actor":"x-ORC-01","type":"task_create","task":"7","summary":"t","data":{"title":"t"}}\n'), tq);
+  assert.equal(m.tasks[7].milestone, 'm1', 'milestone falls back to the tasqx tag');
+});
+
+test('tasqx wins on backlog fields PLN-01 edits in place; junk commits are ignored', () => {
+  const log = '{"ts":"2026-10-15T08:00:00Z","actor":"x-PLN-01","type":"task_create","task":"8","summary":"old","data":{"title":"old","role":"role-fed","checks":["c1"]}}\n' +
+    '{"ts":"2026-10-15T08:01:00Z","actor":"x-DEV-01","type":"delivered","task":"8","summary":"done","data":{"commit":"-"}}\n';
+  const tq = D.tasqxAdapter({ tasks: [{ id: 'u8', short_id: 8, title: 'new title', tags: ['role-qa', 'm2'], depends_on: ['u9'], checks: [{ body: 'c1', position: 0 }, { body: 'c2', position: 1 }] }, { id: 'u9', short_id: 9, title: 'dep' }] });
+  const t = D.derive(D.parseJsonl(log), tq).tasks[8];
+  assert.equal(t.title, 'new title');
+  assert.equal(t.role, 'role-qa');
+  assert.equal(t.milestone, 'm2');
+  assert.deepEqual([...t.dependsOn], [9]);
+  assert.equal(t.checks.length, 2);
+  assert.equal(t.commit, null, 'commit "-" is not a commit');
+});
+
+test('a verdict after task_complete does not move a done task', () => {
+  const L = (type, actor, data) => JSON.stringify({ ts: '2026-10-15T08:00:00Z', actor: 'x-' + actor, type, task: '5', summary: type, data: data || {} });
+  const log = [L('task_create', 'PLN-01', { title: 't', checks: ['a'] }), L('assign', 'ORC-01', { to: 'x-DEV-01' }), L('delivered', 'DEV-01'),
+    L('review_pass', 'QA-01', { checks: { 1: 'pass' } }), L('merged', 'DEV-01', { commit: 'abcdef1' }), L('task_complete', 'ORC-01'),
+    L('task_start', 'PRD-01'), L('review_pass', 'PRD-01'), L('merged', 'DEV-01', { commit: 'abcdef1' })].join('\n');
+  const t = D.derive(D.parseJsonl(log)).tasks[5];
+  assert.equal(t.lane, 'done');
+  assert.equal(t.checkState['1'], 'pass');
+});

@@ -67,13 +67,15 @@ In nodeterm, add a **Browser** node and point it at that URL.
 
 | Command | What it does |
 |---------|--------------|
-| `swarm ["<idea>"]` / `swarm start ["<idea>"]` | Starts `<prefix>-ORC-01` in the current folder, with the idea as its first message. Creates a git repo with a first commit if there is none, and keeps `.swarm/` out of git. |
+| `swarm ["<idea>"]` / `swarm start ["<idea>"]` | Starts `<prefix>-ORC-01` in the current folder, with the idea as its first message. Creates a git repo with a first commit if there is none, keeps `.swarm/` out of git, and trusts the folder for Claude Code. Refuses when this project's ORC-01 is already running. With `SWARM_BG=1`, ORC-01 starts as a background session (`claude attach <prefix>-ORC-01` opens it). |
 | `swarm help` | Prints usage |
 | `swarm dashboard [port]` | Serves the live dashboard for this folder, on the first free port from 8765 up unless you give one |
 | `swarm prefix` | Prints this folder's session prefix |
 | `swarm roster` | Prints the roster |
 | `swarm worker-prompt [SESSION]` | Prints the shared worker prompt, plus that role's add-on if it has one |
 | `swarm worker-flags SESSION` | Prints the flags that give a session its tools: isolation, the shared MCP servers and the role's plugins |
+| `swarm wake SESSION "<message>"` | Resumes a worker whose background session has ended, under the same session id and with its context, and hands it the message. ORC-01 uses it instead of hiring again. |
+| `swarm verify` | Checks this project's replay log against tasqx, git and `.swarm/artifacts/`, using the dashboard's own rules. Prints a JSON summary and exits 1 on any issue. |
 | `swarm install` | Installs the marketplace plugins in `plugins/manifest` (left disabled for your own sessions) and pre-fetches the pinned MCP packages |
 | `swarm check [ROLE...]` | Starts each role headless (one haiku call each) and fails if it loads a plugin, MCP server, skill or memory it should not, or misses one it should |
 | `swarm-log <actor> <type> <task\|-> "<summary>" '[json]'` | Appends one event to the replay log |
@@ -212,7 +214,7 @@ Each project gets `.swarm/events.jsonl`, append-only, one JSON event per line. E
 | From | Types |
 |------|-------|
 | ORC-01 | `project_start` `project_close` `phase` `hire` `release` `task_create` `assign` `reassign` `decision` `advice_request` `message` `review_assign` `test_assign` `task_complete` `escalate` `stall` |
-| Workers | `task_start` `delivered` `merged` `blocked` `review_pass` `review_fail` `test_pass` `test_fail` `advice` `decision` `message` |
+| Workers | `task_start` `delivered` `merged` `blocked` `review_pass` `review_fail` `test_pass` `test_fail` `accept` `reject` `advice` `decision` `message` |
 
 Any event can carry `"artifacts":[{"path":"artifacts/<task>/<file>","caption":"…","kind":"screenshot"}]`. Workers save the files under `.swarm/artifacts/`, and the dashboard shows images as thumbnails on the task.
 
@@ -310,4 +312,6 @@ swarm/
 - Computer use is switched on per folder in `~/.claude.json`. A Claude session that is running at that moment can write the file back without it. `swarm start` sets it again on every start.
 - Many workers starting at once can trip over npx's shared cache. `swarm install` pre-fetches the pinned MCP packages. If a server still fails, clear its folder in `~/.npm/_npx`.
 - Language servers (LSP) are not set up, because none are installed here. To add them, install the binary (for example `typescript-language-server`), then add `typescript-lsp@claude-plugins-official` to a role in `plugins/manifest`.
+- A background worker session ends about two minutes after its last reply, and a message sent to an ended session is lost. ORC-01 checks `ListAgents` first and wakes an ended worker with `swarm wake`, which keeps its context.
+- tasqx runs one clock at a time by default, and every worker shares the same store, so a worker's timer start is refused while another session's clock runs. WORKER.md tells workers to pass `keep: true` then.
 - Plugin paths and the kit path must not contain spaces, because `$(swarm worker-flags …)` is split on whitespace.

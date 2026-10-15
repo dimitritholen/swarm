@@ -29,22 +29,27 @@ worker_flags() {
   [ $cu = 1 ] || printf -- '--disallowedTools mcp__computer-use '
   echo "--mcp-config $kit/plugins/mcp.json --setting-sources project,local --settings $settings --no-chrome$dirs"
 }
-# computer-use is a built-in server that is switched on per project in ~/.claude.json; worker_flags denies it per role.
+# Per-project entries in ~/.claude.json: trust the folder (a background session cannot show the trust prompt), and switch
+# on computer-use, a built-in server that worker_flags denies per role.
 # ponytail: a running Claude session can rewrite ~/.claude.json and drop this; start re-applies it every time.
-enable_computer_use() {
+prepare_project() {
   dir=$(pwd -P) tmp=$(mktemp)
-  jq --arg d "$dir" '.projects[$d].enabledMcpServers = ((.projects[$d].enabledMcpServers // []) + ["computer-use"] | unique)' ~/.claude.json > "$tmp" && cat "$tmp" > ~/.claude.json
+  jq --arg d "$dir" '.projects[$d].hasTrustDialogAccepted = true | .projects[$d].enabledMcpServers = ((.projects[$d].enabledMcpServers // []) + ["computer-use"] | unique)' ~/.claude.json > "$tmp" && cat "$tmp" > ~/.claude.json
   rm -f "$tmp"
 }
 start() {
+  # One orchestrator per project: a second `swarm` in the same folder would start a rival ORC-01.
+  if claude agents --json 2>/dev/null | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null; then
+    echo "swarm: $prefix-ORC-01 is already running (claude agents lists it). Open it with: claude attach $prefix-ORC-01" >&2; exit 1; fi
   link_dashboard
   # Workers need a git repo with a commit for worktrees. Keep the swarm log out of git, without touching .gitignore.
   git rev-parse --verify -q HEAD >/dev/null 2>&1 || { git init -q 2>/dev/null; git commit -q --allow-empty -m "init"; }
   grep -qx '.swarm/' "$(git rev-parse --git-path info/exclude)" 2>/dev/null || echo '.swarm/' >> "$(git rev-parse --git-path info/exclude)"
-  enable_computer_use
+  prepare_project
   # Any words after `swarm` (or `swarm start`) become ORC-01's first message: the project idea.
+  # SWARM_BG=1 starts ORC-01 as a background session (`claude agents` lists it, `claude attach` opens it).
   # shellcheck disable=SC2046 # worker_flags is meant to split into flags
-  exec claude $(worker_flags ORC-01) -n "$prefix-ORC-01" --permission-mode bypassPermissions \
+  exec claude ${SWARM_BG:+--bg} $(worker_flags ORC-01) -n "$prefix-ORC-01" --permission-mode bypassPermissions \
     --append-system-prompt "$(cat "$kit/prompts/ORC-01.md")
 <session_prefix>$prefix</session_prefix>" ${*:+"$*"}
 }
@@ -56,16 +61,35 @@ case "${1:-start}" in
                  # tasqx export of the project (named after the prefix) every 15 s: optional enrichment for the page. An empty log
                  # and [] stand in until the real files exist, so the page never polls a missing file. --out replaces the file whole, never half-written.
                  touch .swarm/events.jsonl; [ -f .swarm/tasqx.json ] || echo '[]' > .swarm/tasqx.json
-                 # $$ is this shell, which exec turns into the server: the loop ends with it.
-                 command -v tasqx >/dev/null && (while kill -0 $$ 2>/dev/null; do tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1; sleep 15; done) &
+                 # The loop runs beside the server and is stopped with it (not exec: macOS's python3 is a shim that forks).
+                 loop=""
+                 if command -v tasqx >/dev/null; then
+                   while :; do tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1 || true; sleep 15; done &
+                   loop=$!
+                 fi
+                 trap '[ -z "$loop" ] || kill "$loop" 2>/dev/null' EXIT
+                 trap 'exit 130' INT TERM
                  echo "http://localhost:$port/dashboard.html"
-                 exec python3 -m http.server "$port" --bind 127.0.0.1 -d .swarm ;;
+                 python3 -m http.server "$port" --bind 127.0.0.1 -d .swarm ;;
   prefix)        echo "$prefix" ;;
   roster)        cat "$kit/prompts/roster.md" ;;
   worker-prompt) cat "$kit/prompts/WORKER.md"
                  # Optional role add-on: DEV-01 and DEV-02 both read prompts/roles/DEV.md.
                  role=$(role_of "${2:-}")
                  [ -n "${2:-}" ] && [ -f "$kit/prompts/roles/$role.md" ] && { echo; cat "$kit/prompts/roles/$role.md"; } || true ;;
+  wake)          # A background worker ends about two minutes after its last reply. This resumes it under the same session id,
+                 # with its whole context and its own saved flags, prompt and model, and hands it the message. Passing flags
+                 # here would start a copy instead. A worker that is still running is messaged with SendMessage.
+                 [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: swarm wake <SESSION> \"<message>\"" >&2; exit 1; }
+                 name="$prefix-$2"
+                 if claude agents --json | jq -e --arg n "$name" '.[] | select(.name == $n)' >/dev/null; then
+                   echo "swarm: $name is still running: send it the message with SendMessage" >&2; exit 1; fi
+                 sid=$(claude agents --json --all | jq -r --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last | .sessionId // empty')
+                 [ -n "$sid" ] || { echo "swarm: no earlier session named $name: hire it instead" >&2; exit 1; }
+                 exec claude --bg --resume "$sid" "$3" ;;
+  verify)        # After (or during) a run: the log against tasqx, git and .swarm/artifacts, through the dashboard's own rules.
+                 command -v tasqx >/dev/null && tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1 || true
+                 exec node "$kit/test/verify-run.js" . ;;
   worker-flags)  [ -n "${2:-}" ] || { echo "usage: swarm worker-flags <SESSION>" >&2; exit 1; }
                  worker_flags "$2" ;;
   install)       # Install the marketplace plugins plugins/manifest names. A plugin you did not have stays disabled for your own
@@ -99,6 +123,6 @@ case "${1:-start}" in
                    else fail=1; echo "FAIL  $r: plugins want [$want] got [$got]${bad:+ not connected: $bad}${extra:+ unexpected: $extra}${leak:+ leaked: $leak}"; fi
                  done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | worker-prompt [SESSION] | worker-flags SESSION | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac
