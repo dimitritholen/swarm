@@ -1173,3 +1173,39 @@ test('swarm verify knows every event type and actor the kit itself writes', () =
   const out = JSON.parse(spawnSync('node', [path.join(kit, 'test/verify-run.js'), dir], { encoding: 'utf8' }).stdout);
   assert.ok(!out.issues.some((i) => /unknown event types|actors without prefix/.test(i)), out.issues.join('\n'));
 });
+
+test('unattended: a worker needs no click for its own ~/.claude/jobs/<id>/tmp, nor for a message from another session', () => {
+  const root = path.join(tmp(), 'ua'); fs.mkdirSync(path.join(root, '.swarm'), { recursive: true }); fs.writeFileSync(path.join(root, '.swarm/events.jsonl'), '');
+  // A home outside the temp folders, which the guard lets anyone write: here, under the kit's test folder.
+  const home = fs.mkdtempSync(path.join(__dirname, '.home-')), sid = 'e8edcb17-5fed-4a40-b87a-40b72751c512', own = path.join(home, '.claude/jobs/e8edcb17/tmp');
+  try {
+  fs.mkdirSync(own, { recursive: true }); fs.mkdirSync(path.join(home, '.claude/jobs/0badbeef/tmp'), { recursive: true });
+  const hook = (ev, tool, input) => spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], {
+    input: JSON.stringify({ hook_event_name: ev, tool_name: tool, tool_input: input, session_id: sid, cwd: root }), encoding: 'utf8',
+    env: Object.assign({}, process.env, { HOME: home, CLAUDE_PROJECT_DIR: root, SWARM_SESSION: 'ua-PRD-01', SWARM_ASK_WAIT: '2' }) });
+  // Its own scratch folder: writes and rm -r pass the guard; another session's folder and ~/.claude itself do not.
+  assert.equal(hook('PreToolUse', 'Write', { file_path: path.join(own, 'click.sh') }).status, 0);
+  assert.equal(hook('PreToolUse', 'Bash', { command: `rm -rf ${own}/k02` }).status, 0);
+  assert.equal(hook('PreToolUse', 'Write', { file_path: path.join(home, '.claude/jobs/0badbeef/tmp/x') }).status, 2);
+  assert.equal(hook('PreToolUse', 'Write', { file_path: path.join(home, '.claude/settings.json') }).status, 2);
+  // Claude Code asks about its own folder (it guards everything under ~/.claude): allowed at once, no wait on a person.
+  const allow = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
+  for (const [tool, input] of [['Bash', { command: `T=${own}; cat $T/real.log | head -30; screencapture -x $T/a.png` }], ['Read', { file_path: own + '/real.log' }],
+    ['Bash', { command: 'cat ~/.claude/jobs/e8edcb17/tmp/k02/swarm.log' }]]) {
+    const r = hook('PermissionRequest', tool, input);
+    assert.equal(r.stdout.trim(), allow, JSON.stringify(input));
+  }
+  assert.equal(fs.readFileSync(path.join(root, '.swarm/events.jsonl'), 'utf8'), '', 'no waiting event: nobody was asked');
+  // Still asked: another folder under ~/.claude, and a command that types into another app, even beside its own folder.
+  for (const input of [{ command: `cat ${own}/a; cat ~/.claude/settings.json` }, { command: `T=${own}; osascript -e 'tell application "System Events" to key code 53'` }]) {
+    assert.notEqual(hook('PermissionRequest', 'Bash', input).stdout.trim(), allow, input.command);
+  }
+  assert.equal(fs.readFileSync(path.join(root, '.swarm/events.jsonl'), 'utf8').trim().split('\n').filter((l) => /"waiting"/.test(l)).length, 2);
+  // A message from another swarm session is delivered, not held for approval: every session accepts cross-session messages.
+  for (const who of ['DEV-01', 'TST-01', 'ORC-01']) {
+    const flags = run(['worker-flags', who], { cwd: root, env: env(tmp(), { HOME: home }) }).stdout;
+    const settings = JSON.parse(/--settings (\S+)/.exec(flags)[1].replace(/\\u0020/g, ' '));
+    assert.equal(settings.crossSessionInbound, 'accept', who);
+  }
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

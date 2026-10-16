@@ -594,7 +594,9 @@ worker_flags() {
     esac
   done
   # shellcheck disable=SC2086 # one id per argument
-  # SWARM_SESSION tells plugins/swarm-hooks which session it logs for. With sccache installed, Rust builds share one
+  # crossSessionInbound accept: a session that bypasses permissions otherwise holds a message from another session for a
+  # person to approve (Claude Code's "bypass-default" and "mode-mismatch" holds), and the swarm talks only by message;
+  # in the swarmtray run TST-01 sat on ORC-01's nudge that way. SWARM_SESSION tells plugins/swarm-hooks which session it logs for. With sccache installed, Rust builds share one
   # compile cache across the task worktrees instead of starting cold in each. `swarm config sandbox 1` runs a worker's
   # Bash commands in Claude Code's sandbox: writes only in the project, the temp folder and the build caches below;
   # the network stays open under bypassPermissions. swarm and tasqx run outside it (they keep machine-wide state), and
@@ -605,7 +607,7 @@ worker_flags() {
   # never waits on a prompt.
   pm=$(cfg_get permissions); [ "$pm" = dontAsk ] || pm=bypassPermissions
   settings=$(jq -c --arg n "$(full_name "$1")" --arg rw "$(command -v sccache || true)" --arg sb "$sb" --arg pm "$pm" --arg pmcp "$pmcp" \
-    '. + {enabledPlugins: ($ARGS.positional | map({(.): true}) | add // {}), env: ({SWARM_SESSION: $n} + if $rw != "" then {RUSTC_WRAPPER: $rw} else {} end)}
+    '. + {crossSessionInbound: "accept", enabledPlugins: ($ARGS.positional | map({(.): true}) | add // {}), env: ({SWARM_SESSION: $n} + if $rw != "" then {RUSTC_WRAPPER: $rw} else {} end)}
      + if $sb == "1" then {sandbox: {enabled: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false,
          excludedCommands: ["swarm *", "tasqx *"],
          filesystem: {allowWrite: ["~/.cargo", "~/.rustup", "~/.npm", "~/.cache", "~/Library/Caches", "~/.gradle", "~/go"]}}} else {} end

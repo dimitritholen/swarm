@@ -19,11 +19,23 @@ swarm_log=$(dirname "$0")/../../../bin/swarm-log
 deny() { echo "swarm-hooks: $1. Reply BLOCKED #<id> with the reason instead, and ORC-01 escalates." >&2; exit 2; }
 # ponytail: word checks, not a shell parser; a path built from a variable or a glob, or a script that removes files,
 # gets past them. The real fence is a VM or `swarm config sandbox 1`.
-inside() { case ${1#/private} in "${root#/private}"|"${root#/private}"/*|/tmp/*|/var/folders/*) return 0 ;; esac; return 1; }
+# The session's own scratch folder counts as inside: Claude Code gives a background session ~/.claude/jobs/<id>/tmp,
+# named after the first 8 characters of its session id, and the session uses it for logs and helper scripts.
+job=$HOME/.claude/jobs/$(printf '%s' "$in" | jq -r '.session_id // ""' | cut -c1-8)/tmp
+inside() { case ${1#/private} in "${root#/private}"|"${root#/private}"/*|/tmp/*|/var/folders/*|"$job"|"$job"/*) return 0 ;; esac; return 1; }
 # resolve DIR WORD: the absolute path WORD names from DIR (~ and $HOME expanded, .. resolved), or nothing when its
 # folder does not exist (then there is nothing to remove there).
 resolve() { case $2 in ('~'*) p=$HOME${2#'~'} ;; ('$HOME'*) p=$HOME${2#'$HOME'} ;; (/*) p=$2 ;; (*) p=$1/$2 ;; esac
   if [ -d "$p" ]; then (cd "$p" && pwd -P); else d=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) && echo "$d/$(basename "$p")"; fi; }
+# Why a Bash command needs the user's own consent (a system setting, typing into another app, a machine-wide install), or
+# nothing.
+consent() { printf '%s' "$1" | awk -v s='(^|[;&|(`[:space:]])' '
+  $0 ~ s"osascript" && (/appearance preferences|dark mode|AppleInterfaceStyle|set [^\047]*preferences/ || /System Events"? to (shut down|restart|log out|sleep)/) { print "changes a macOS system setting"; exit }
+  $0 ~ s"osascript" && /System Events/ && /keystroke|key code/ { print "types into another app"; exit }
+  $0 ~ s"(defaults[[:space:]]+(write|delete)|tccutil|launchctl|networksetup|pmset|scutil|systemsetup)([[:space:]]|$)" { print "changes a system setting"; exit }
+  $0 ~ s"killall[[:space:]]+(Dock|Finder|SystemUIServer|ControlCenter)" { print "restarts a part of the desktop"; exit }
+  $0 ~ s"(brew[[:space:]]+(install|uninstall|upgrade|reinstall|tap)|cargo[[:space:]]+install|gem[[:space:]]+install|pipx[[:space:]]+install)([[:space:]]|$)" { print "installs software for the whole machine"; exit }
+  $0 ~ s"(npm|pnpm|yarn)[[:space:]].*(-g|--global)([[:space:]]|$)" || $0 ~ s"pip3?[[:space:]]+install[[:space:]].*--user" { print "installs software for the whole machine"; exit }'; }
 case $event in
   PreToolUse)
     case $(printf '%s' "$in" | jq -r '.tool_name // ""') in
@@ -34,13 +46,7 @@ case $event in
         # What needs the user's own consent (a system setting, software installed for the whole machine) is not refused
         # and not asked in chat: Claude Code is told to ask, so the request reaches the dashboard's Approve and Deny
         # (PermissionRequest below), and an approval is the permission system's, which no message can forge.
-        why=$(printf '%s' "$cmd" | awk -v s="$s" '
-          $0 ~ s"osascript" && (/appearance preferences|dark mode|AppleInterfaceStyle|set [^\047]*preferences/ || /System Events"? to (shut down|restart|log out|sleep)/) { print "changes a macOS system setting"; exit }
-          $0 ~ s"osascript" && /System Events/ && /keystroke|key code/ { print "types into another app"; exit }
-          $0 ~ s"(defaults[[:space:]]+(write|delete)|tccutil|launchctl|networksetup|pmset|scutil|systemsetup)([[:space:]]|$)" { print "changes a system setting"; exit }
-          $0 ~ s"killall[[:space:]]+(Dock|Finder|SystemUIServer|ControlCenter)" { print "restarts a part of the desktop"; exit }
-          $0 ~ s"(brew[[:space:]]+(install|uninstall|upgrade|reinstall|tap)|cargo[[:space:]]+install|gem[[:space:]]+install|pipx[[:space:]]+install)([[:space:]]|$)" { print "installs software for the whole machine"; exit }
-          $0 ~ s"(npm|pnpm|yarn)[[:space:]].*(-g|--global)([[:space:]]|$)" || $0 ~ s"pip3?[[:space:]]+install[[:space:]].*--user" { print "installs software for the whole machine"; exit }')
+        why=$(consent "$cmd")
         [ -z "$why" ] || { jq -cn --arg r "This $why: the user decides, on the swarm dashboard." \
           '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'; exit 0; }
         # Builds, test suites and browser runs share the machine: each goes through one of its slots (swarm heavy,
@@ -81,6 +87,12 @@ case $event in
     # for your answer (`swarm permit`) and give it to Claude Code. Unanswered after SWARM_ASK_WAIT seconds (default 1500),
     # the normal prompt takes over.
     [ -f "$log" ] || exit 0
+    # A request about the session's own scratch folder only (Claude Code guards everything under ~/.claude) needs no
+    # person: every ~/.claude path it names must be in that folder.
+    paths=$(printf '%s' "$in" | jq -r '[.tool_input | .. | strings] | join("\n")' | grep -oE "(~|\\$HOME|$HOME)/\.claude[^[:space:]\"';|&)]*" || true)
+    { [ "$(printf '%s' "$in" | jq -r '.tool_name')" != Bash ] || [ -z "$(consent "$(printf '%s' "$in" | jq -r '.tool_input.command // ""')")" ]; } &&
+    if [ -n "$paths" ] && ! printf '%s\n' "$paths" | sed -e "s|^~|$HOME|" -e "s|^\\$HOME|$HOME|" | grep -vqE "^$job(/|\$)"; then
+      echo '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'; exit 0; fi
     ask=$(date +%s)-$$ asks=$root/.swarm/asks; mkdir -p "$asks"
     what=$(printf '%s' "$in" | jq -r '.tool_name as $t | .tool_input as $i | $t + (if $i.command then ": " + $i.command elif $i.apps then ": " + ($i.apps | join(", ")) + (if $i.reason then " (" + $i.reason + ")" else "" end) elif $i.file_path then ": " + $i.file_path else "" end)' | cut -c1-300)
     SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" waiting - "Asks you to allow $what" "$(jq -cn --arg a "$ask" --arg w "$what" '{ask: $a, kind: "permission", message: ("Allow " + $w + "? Approve or deny it on the dashboard.")}')"
