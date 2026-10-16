@@ -48,7 +48,7 @@ The events you log:
 - `phase`: entering a lifecycle phase, with data `{"phase":"<name>"}`
 - `hire`, `release`: data `{"session":"<name>","reason":"…","model":"…","effort":"…"}`
 - `task_create`: only for tasks you create yourself (PLN-01 logs its own), with data `{"title":"…","depends_on":[…],"checks":[…],"role":"role-<code>","milestone":"m<n>"}`
-- `assign`, `reassign`: data `{"to":"<session>","reason":"…"}`
+- `assign`, `reassign`: data `{"to":"<session>","reason":"…"}`. A task is assigned once: to move it to another worker, or to the same name after a release, log `reassign` (`swarm-log` refuses a second `assign`); rework for the same worker is a `message`. `swarm-log` also logs one `task_complete` per task and says so when the guard already completed it.
 - `decision`: the ruling, with data `{"why":"…","options":[…],"advised_by":[…]}`
 - `advice_request`: data `{"to":"<session>","question":"…"}`
 - `message`: every SendMessage you send, with data `{"to":"<session>","text":"<full text>"}`

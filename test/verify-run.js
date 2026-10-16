@@ -19,6 +19,12 @@ if (lines.length !== events.length) bad(`${lines.length - events.length} malform
 const KNOWN = 'pause resume stop answer wake accept reject project_start project_close phase hire release task_create assign reassign decision advice_request advice message review_assign test_assign task_complete escalate stall task_start delivered merged blocked review_pass review_fail test_pass test_fail waiting reply permit capacity throttle user_message chat ask_closed gate'.split(' ');
 const unknown = [...new Set(events.map((e) => e.type).filter((t) => !KNOWN.includes(t)))];
 unknown.length ? bad('unknown event types: ' + unknown.join(', ')) : good('every event type is in the contract');
+// Idempotency: one task_complete per task, one brief per task unless a reassign moves it (both since project_start).
+const run0 = events.map((e) => e.type).lastIndexOf('project_start'), cur = events.slice(Math.max(run0, 0));
+const dup = (type) => Object.entries(cur.filter((e) => e.type === type && e.task != null).reduce((n, e) => (n[e.task] = (n[e.task] || 0) + 1, n), {})).filter(([, k]) => k > 1);
+const dupDone = dup('task_complete'), dupBrief = dup('assign');
+dupDone.length ? bad('tasks completed more than once: ' + dupDone.map(([t, k]) => `#${t} (${k}x)`).join(', ')) : good('every task completed at most once');
+dupBrief.length ? bad('tasks briefed more than once without a reassign: ' + dupBrief.map(([t, k]) => `#${t} (${k}x)`).join(', ')) : good('every task briefed once, or moved by reassign');
 const roles = D.roles();
 // The kit itself logs these as the actor `swarm`: the guard (pause, resume, wake, task_complete) and your controls (pause, resume, stop, answer).
 const kit = (e) => e.actor === 'swarm' && ['pause', 'resume', 'stop', 'answer', 'wake', 'task_complete', 'permit', 'capacity', 'throttle', 'user_message', 'gate'].includes(e.type);

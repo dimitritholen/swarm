@@ -1128,3 +1128,34 @@ test('merge gate: the guard completes a task only when main took the reviewed ch
   add({ actor: 'mg-REV-01', type: 'review_pass', task: '5', data: { commit: x5 } });
   assert.equal(p.tick(), 'complete mg #5');
 });
+
+test('idempotency: one task_complete per task, one brief per task unless a reassign moves it; swarm verify flags both duplicates', async () => {
+  const dir = path.join(tmp(), 'ip'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true });
+  const logf = path.join(dir, '.swarm/events.jsonl');
+  const log = (...a) => spawnSync(path.join(kit, 'bin/swarm-log'), a, { cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { SWARM_LOG: logf }) });
+  log('ORC-01', 'project_start', '-', 'go');
+  assert.equal(log('ORC-01', 'assign', '4', 'build', '{"to":"ip-DEV-01"}').status, 0);
+  const again = log('ORC-01', 'assign', '4', 'build again', '{"to":"ip-DEV-01"}');
+  assert.equal(again.status, 2); assert.match(again.stderr, /#4 is already assigned \(to ip-DEV-01 at .*\): to move it, log reassign/);
+  assert.equal(log('ORC-01', 'reassign', '4', 'to DEV-02', '{"to":"ip-DEV-02"}').status, 0, 'a reassign moves it');
+  assert.equal(log('ORC-01', 'assign', '4', 'back', '{"to":"ip-DEV-01"}').status, 2, 'and an assign after it is still a second brief');
+  // The guard and ORC-01 complete #4 at the same moment: one event.
+  const both = await Promise.all(['swarm', 'ORC-01'].map((who) => new Promise((ok) => {
+    const c = spawn(path.join(kit, 'bin/swarm-log'), [who, 'task_complete', '4', 'done', '{}'], { env: Object.assign({}, process.env, { SWARM_LOG: logf }) });
+    let err = ''; c.stderr.on('data', (b) => { err += b; }); c.on('close', (code) => ok({ code, err }));
+  })));
+  assert.deepEqual(both.map((r) => r.code), [0, 0], 'the second is not an error for its writer');
+  assert.equal(both.filter((r) => /#4 is already complete/.test(r.err)).length, 1);
+  const types = fs.readFileSync(logf, 'utf8').trim().split('\n').map((l) => JSON.parse(l).type);
+  assert.deepEqual(types, ['project_start', 'assign', 'reassign', 'task_complete']);
+  // A new run (project_start) starts the count again.
+  log('ORC-01', 'project_start', '-', 'again'); assert.equal(log('ORC-01', 'assign', '4', 'build', '{"to":"ip-DEV-01"}').status, 0);
+  // swarm verify flags both duplicates in a log written before (the swarmtray run).
+  const ev = (actor, type, task, data) => JSON.stringify({ ts: '2026-10-16T08:00:00Z', actor, type, task, summary: type, data: data || {} });
+  fs.writeFileSync(logf, [ev('ip-ORC-01', 'project_start', null), ev('ip-ORC-01', 'assign', '8', { to: 'ip-QA-01' }), ev('ip-ORC-01', 'assign', '8', { to: 'ip-QA-01' }),
+    ev('ip-ORC-01', 'assign', '9', { to: 'ip-DEV-01' }), ev('ip-ORC-01', 'reassign', '9', { to: 'ip-DEV-02' }),
+    ev('swarm', 'task_complete', '8'), ev('ip-ORC-01', 'task_complete', '8'), ev('swarm', 'task_complete', '9')].join('\n') + '\n');
+  const out = JSON.parse(spawnSync('node', [path.join(kit, 'test/verify-run.js'), dir], { encoding: 'utf8' }).stdout);
+  assert.ok(out.issues.includes('tasks completed more than once: #8 (2x)'), out.issues.join('\n'));
+  assert.ok(out.issues.includes('tasks briefed more than once without a reassign: #8 (2x)'), out.issues.join('\n'));
+});

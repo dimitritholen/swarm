@@ -30,6 +30,21 @@ esac
 if [ -n "$need" ] && ! printf '%s' "${5:-null}" | jq -e "($need) // false | if type == \"string\" then length > 0 else . end" >/dev/null 2>&1; then
   echo "swarm-log: a $2 event needs $need in its JSON data, for example: swarm-log $1 $2 ${3} \"$4\" '{…}'" >&2; exit 2
 fi
+# One task_complete per task, and one brief per task unless a reassign moves it: the guard and ORC-01 both completed
+# #1629 in the swarmtray run, ten seconds apart, and #1628 was assigned to QA-01 twice. Checked and written under a lock
+# (mkdir is atomic), since the guard and ORC-01 write at the same moment.
+case $2 in task_complete|assign)
+  lock=$SWARM_LOG.lock i=0
+  while ! mkdir "$lock" 2>/dev/null; do i=$((i + 1)); [ $i -lt 50 ] || { rmdir "$lock" 2>/dev/null || true; }; sleep 0.1; done
+  trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+  prev=$(touch "$SWARM_LOG"; grep -E '"type":"project_start"|"task":"'"$3"'"' "$SWARM_LOG" | jq -c --arg t "$3" --arg ty "$2" 'select(.type == "project_start" or (.task == $t and (.type == $ty or ($ty == "assign" and .type == "reassign"))))' 2>/dev/null |
+    awk '/"type":"project_start"/ { l = ""; next } { l = $0 } END { print l }')
+  if [ -n "$prev" ] && [ "$3" != - ]; then
+    if [ "$2" = task_complete ]; then
+      echo "swarm-log: #$3 is already complete ($(echo "$prev" | jq -r '"\(.actor) at \(.ts)"')): nothing logged" >&2; exit 0; fi
+    echo "swarm-log: #$3 is already assigned ($(echo "$prev" | jq -r '"to \(.data.to) at \(.ts)"')): to move it, log reassign; to send its worker more, message" >&2; exit 2
+  fi ;;
+esac
 jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg actor "$actor" --arg type "$2" \
   --arg task "$3" --arg summary "$4" --argjson data "${5:-null}" \
   '{ts:$ts, actor:$actor, type:$type, task:(if $task=="-" then null else $task end), summary:$summary, data:($data // {})}' \
