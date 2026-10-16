@@ -995,3 +995,17 @@ test('guard supervision: a running worker that answered and sits idle is not stu
   p.tick();
   assert.match(fs.readFileSync(path.join(p.dir, '.swarm/stuck'), 'utf8'), /^si-DEV-01 silent since \d\d:\d\dZ\n$/);
 });
+
+test('swarm hire: a refused hire starts nothing; an allowed one starts claude with the kit flags and the worker prompt', () => {
+  const p = supervised('hi', [{ ts: iso(5), actor: 'hi-ORC-01', type: 'project_start', summary: 'go' }]);
+  const e = Object.assign({}, p.e, { SWARM_NO_GUARD: '1' });
+  const hire = (extra) => run(['hire', 'DEV-01', '--model', 'sonnet', '--effort', 'medium', 'You are hi-DEV-01'], { cwd: p.dir, env: Object.assign({}, e, extra) });
+  const r = hire({ SWARM_MEM_FREE: '5' });
+  assert.equal(r.status, 1); assert.match(r.stderr, /hire refused: low on memory/);
+  assert.equal(p.calls(), '', 'claude was never started');
+  assert.equal(hire().status, 0);
+  const call = p.calls();
+  assert.match(call, /^--bg --disallowedTools mcp__computer-use --mcp-config \S+mcp\.json --setting-sources project,local --settings \{/);
+  assert.match(call, / -n hi-DEV-01 --append-system-prompt /);
+  assert.match(call, /--model sonnet --effort medium You are hi-DEV-01\n$/);
+});

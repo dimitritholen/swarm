@@ -1041,6 +1041,18 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  # the task's worktree before a worker's turn may end on DONE #<id>, and sends the worker back while it fails.
                  case "${2:-}" in (off) cfg_set test-cmd '' "$pcfg" ;; ('') ;; (*) cfg_set test-cmd "$2" "$pcfg" ;; esac
                  cfg_file_get test-cmd "$pcfg" | grep . || echo "no test command: swarm test-cmd \"<command>\"" ;;
+  hire)          # swarm hire SESSION [claude options...] "<first message>": start a worker, isolated and with its role's tools.
+                 # It checks the hire gate first and starts nothing when the gate refuses, exiting 1 with the reason: the
+                 # `claude --bg $(swarm worker-flags ...)` form could not refuse, because claude --bg ignores an option it
+                 # does not know, so a refused hire started a session with none of the kit's flags and all of the user's
+                 # own setup (seen live in the swarmtray run). The options after SESSION (--model, --effort, ...) and the
+                 # first message pass through to claude.
+                 [ -n "${2:-}" ] && [ $# -ge 3 ] || { echo "usage: swarm hire <SESSION> [--model M --effort E] \"<first message>\"" >&2; exit 1; }
+                 s=$2; shift 2
+                 why=$(refusal "$s"); [ -z "$why" ] || { echo "swarm: hire refused: $why" >&2; exit 1; }
+                 prepare_project; ensure_guard
+                 # shellcheck disable=SC2046 # worker_flags is meant to split into flags
+                 exec claude --bg $(worker_flags "$s") -n "$(full_name "$s")" --append-system-prompt "$("$0" worker-prompt "$s")" "$@" ;;
   worker-flags)  [ -n "${2:-}" ] || { echo "usage: swarm worker-flags <SESSION>" >&2; exit 1; }
                  # A refused hire prints an option claude does not know, so the $(...) in ORC-01's hire command fails the
                  # start instead of starting a session with no flags, which would load the user's whole personal setup.
@@ -1088,6 +1100,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | hire SESSION [options] \"<message>\" | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac
