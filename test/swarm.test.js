@@ -681,3 +681,24 @@ test('ORC-01 inbox watcher: wakes an idle ORC-01 on what it must act on, stands 
   w = watch('iw-ORC-01', 20); later(1500, () => add({ actor: 'iw-ORC-01', type: 'project_close', summary: 'done' }));
   assert.equal((await w).code, 0);
 });
+
+test('guard: puts each swarm session and the processes it runs at background priority, once', async () => {
+  const cfg = tmp(), bin = tmp();
+  const s1 = spawn('sh', ['-c', 'sleep 30 & wait'], { stdio: 'ignore' }), other = spawn('sh', ['-c', 'sleep 30'], { stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 300));
+  const agents = path.join(cfg, 'agents.json');
+  fs.writeFileSync(agents, JSON.stringify([{ name: 'p-DEV-01', pid: s1.pid }, { name: 'someone-elses-session', pid: other.pid }]));
+  fs.writeFileSync(path.join(bin, 'qos'), `#!/bin/sh\necho "$1" >> "${bin}/lowered"\n`, { mode: 0o755 });
+  const e = env(cfg, { SWARM_AGENTS: agents, SWARM_QOS: path.join(bin, 'qos') });
+  try {
+    run(['guard', 'background'], { cwd: cfg, env: e });
+    const lowered = fs.readFileSync(path.join(bin, 'lowered'), 'utf8').trim().split('\n').map(Number);
+    const child = +execFileSync('pgrep', ['-P', String(s1.pid)], { encoding: 'utf8' }).trim();
+    assert.deepEqual(lowered.sort(), [s1.pid, child].sort(), 'the session and its child, not a non-swarm session');
+    run(['guard', 'background'], { cwd: cfg, env: e });
+    assert.equal(fs.readFileSync(path.join(bin, 'lowered'), 'utf8').trim().split('\n').length, 2, 'once per session');
+  } finally {
+    const kids = spawnSync('pgrep', ['-P', String(s1.pid)], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+    [...kids.map(Number), s1.pid, other.pid].forEach((p) => { try { process.kill(p, 'SIGKILL'); } catch (x) {} });
+  }
+});

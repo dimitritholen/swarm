@@ -81,6 +81,24 @@ record_resources() {
         jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {n: .[3], mb: (.[0] | tonumber), cpu: (.[1] | tonumber), k: (.[2] | tonumber)})')
   sense | jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson top "${top:-[]}" '{ts: $ts} + . + {top: $top}' >> "$f"
   if [ "$(wc -c < "$f")" -gt 4000000 ]; then tail -n "$(( $(wc -l < "$f") / 2 ))" "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi; }
+# Background priority for the swarm's own work, so your apps get the CPU and the disk first: macOS's background policy
+# (taskpolicy -b: lower CPU priority, throttled disk and network I/O), on Linux nice 10 and idle I/O. The claude daemon
+# starts each session, so a session cannot inherit it from its hire: the guard applies it to every swarm session it has
+# not handled yet, with the processes the session already runs; whatever the session starts afterwards inherits it.
+# The guard itself keeps normal priority, so it stays responsive when the swarm is not. SWARM_QOS names a command to run
+# per process instead, for the tests.
+lower_priority() {
+  if [ -n "${SWARM_QOS:-}" ]; then "$SWARM_QOS" "$1"
+  elif [ "$(uname)" = Darwin ]; then taskpolicy -b -p "$1" 2>/dev/null
+  else renice -n 10 -p "$1" >/dev/null 2>&1; ionice -c 3 -p "$1" 2>/dev/null; fi || true; }
+background_sessions() {
+  bf=$(dirname "$gcfg")/background.pids; mkdir -p "$(dirname "$bf")"; touch "$bf"
+  agents_json | jq -r '.[] | select((.name // "") | test("-[A-Z][A-Z0-9]*-[0-9]+$")) | .pid // empty' | while read -r pid; do
+    grep -qx "$pid" "$bf" && continue
+    for q in $(proc_tree "$pid"); do lower_priority "$q"; done; echo "$pid" >> "$bf"
+  done
+  # Forget the sessions that have ended, so the list stays small and a reused pid is handled afresh.
+  for q in $(cat "$bf"); do ! kill -0 "$q" 2>/dev/null || echo "$q"; done > "$bf.tmp"; mv "$bf.tmp" "$bf"; }
 # Memory thresholds in percent free: under min-free-mem no worker starts; under pause-free-mem the guard pauses a swarm.
 min_free() { v=$(cfg_file_get min-free-mem "$gcfg" || true); echo "${v:-20}"; }
 pause_free() { v=$(cfg_file_get pause-free-mem "$gcfg" || true); echo "${v:-10}"; }
@@ -599,6 +617,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                    tick) guard_tick ;;
                    supervise) supervise_tick ;;
                    record) record_resources ;;
+                   background) background_sessions ;;
                    loop) trap 'resume_all' EXIT; trap 'exit 0' INT TERM HUP; idle=0 n=0 hold=0
                          # A 5-second beat: the recorder every beat, supervision and the memory guard every fourth
                          # (20 s), and after a pause or resume the memory guard waits 90 s before it acts again.
@@ -607,12 +626,13 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                            if [ $((n % 4)) -eq 0 ]; then
                              if agents_json | jq -e '.[] | select((.name // "") | test("-ORC-01$"))' >/dev/null || [ -s "$(paused_file)" ] || [ -s "$(projects_file)" ]; then idle=0; else idle=$((idle + 1)); fi
                              supervise_tick >/dev/null 2>&1 || true
+                             background_sessions 2>/dev/null || true
                              if [ "$hold" -le 0 ]; then [ -z "$(guard_tick)" ] || hold=18; fi
                            fi
                            n=$((n + 1)) hold=$((hold - 1)); sleep 5
                          done ;;
                    '') with_slot guard 1 0 "$kit/bin/swarm" guard loop ;;
-                   *) echo "usage: swarm guard [tick|supervise|record]" >&2; exit 1 ;;
+                   *) echo "usage: swarm guard [tick|supervise|record|background]" >&2; exit 1 ;;
                  esac ;;
   worker-prompt) cat "$kit/prompts/WORKER.md"
                  # Optional role add-on: DEV-01 and DEV-02 both read prompts/roles/DEV.md.
