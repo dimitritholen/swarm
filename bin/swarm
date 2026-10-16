@@ -134,7 +134,9 @@ profile() { v=$(cfg_get resources); case $v in (eco|max) echo "$v" ;; (*) echo a
 # p99 1944 pages/s) and the load (up to 16 on 8 cores, while rustc built) told the busy minutes apart. Level 4
 # (critical) is red at once. No reading in the last 30 seconds (no guard running) is green: there is nothing to go on.
 strain() { f=$(dirname "$gcfg")/resources.jsonl w=${1:-60}
-  case $(profile) in (eco) th='[150, 1.2, 600, 1.6, 2000]' ;; (max) th='[600, 2.0, 2000, 3.0, 5000]' ;; (*) th='[250, 1.5, 1000, 2.0, 3000]' ;; esac
+  # Freezing and pausing are for memory: test/soak.sh showed every core loaded twice over barely slows foreground work
+  # on this kind of Mac, so CPU load alone stops new hires (yellow) but freezes a build only when it is extreme.
+  case $(profile) in (eco) th='[150, 1.2, 600, 2.5, 2000]' ;; (max) th='[600, 2.0, 2000, 4.0, 5000]' ;; (*) th='[250, 1.5, 1000, 3.0, 3000]' ;; esac
   tail -n "$(( w / 5 + 2 ))" "$f" 2>/dev/null | jq -sc --arg now "$(date -u +%s)" --argjson w "$w" --argjson th "$th" '
     map(select((.ts | fromdateiso8601) > ($now | tonumber) - $w)) as $r
     | if ($r | length) == 0 or ($r[-1].ts | fromdateiso8601) < ($now | tonumber) - 30 then {state: "green", known: false}

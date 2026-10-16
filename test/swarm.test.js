@@ -719,7 +719,8 @@ test('worker budget from the hardware, a strain gate from the recorder, and word
   const lines = (swapRate, load, lvl) => Array.from({ length: 6 }, (_, i) => JSON.stringify({ ts: new Date(Date.now() - (50 - i * 10) * 1000).toISOString().replace(/\.\d+Z$/, 'Z'), lvl: lvl || 2, swapRate, swapMB: 6000, load, cpus: 8, free: 30 })).join('\n') + '\n';
   fs.writeFileSync(rec, lines(10, 4)); assert.equal(hire().status, 0, 'calm, at pressure level 2 like this Mac always is');
   fs.writeFileSync(rec, lines(600, 4)); assert.match(hire().stderr, /under strain \(yellow: swapping 600 pages\/s, load 0.5 per core\)/);
-  fs.writeFileSync(rec, lines(10, 17)); assert.match(hire().stderr, /under strain \(orange: swapping 10 pages\/s, load 2.13 per core\)/);
+  fs.writeFileSync(rec, lines(10, 17)); assert.match(hire().stderr, /under strain \(yellow: swapping 10 pages\/s, load 2.13 per core\)/, 'CPU load alone is yellow');
+  fs.writeFileSync(rec, lines(10, 25)); assert.match(hire().stderr, /under strain \(orange: swapping 10 pages\/s, load 3.13 per core\)/, 'unless it is extreme');
   fs.writeFileSync(rec, lines(10, 4, 4)); assert.match(hire().stderr, /under strain \(red/);
   // Room again: the guard logs `capacity` once, and the refusal mark goes.
   assert.equal(p.tick().split('\n').filter((l) => l.startsWith('capacity')).length, 0, 'still strained');
