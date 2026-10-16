@@ -20,12 +20,13 @@ deny() { echo "swarm-hooks: $1. Reply BLOCKED #<id> with the reason instead, and
 # ponytail: word checks, not a shell parser; a path built from a variable or a glob, or a script that removes files,
 # gets past them. The real fence is a VM or `swarm config sandbox 1`.
 # The session's own scratch folder counts as inside: Claude Code gives a background session ~/.claude/jobs/<id>/tmp,
-# named after the first 8 characters of its session id, and the session uses it for logs and helper scripts.
-job=$HOME/.claude/jobs/$(printf '%s' "$in" | jq -r '.session_id // ""' | cut -c1-8)/tmp
+# named after the first 8 characters of its session id and given to it as $CLAUDE_JOB_DIR (which the hook inherits), and
+# the session uses it for logs, mutants and helper scripts.
+jd=${CLAUDE_JOB_DIR:-$HOME/.claude/jobs/$(printf '%s' "$in" | jq -r '.session_id // ""' | cut -c1-8)}; job=$jd/tmp
 inside() { case ${1#/private} in "${root#/private}"|"${root#/private}"/*|/tmp/*|/var/folders/*|"$job"|"$job"/*) return 0 ;; esac; return 1; }
 # resolve DIR WORD: the absolute path WORD names from DIR (~ and $HOME expanded, .. resolved), or nothing when its
 # folder does not exist (then there is nothing to remove there).
-resolve() { case $2 in ('~'*) p=$HOME${2#'~'} ;; ('$HOME'*) p=$HOME${2#'$HOME'} ;; (/*) p=$2 ;; (*) p=$1/$2 ;; esac
+resolve() { case $2 in ('~'*) p=$HOME${2#'~'} ;; ('$HOME'*) p=$HOME${2#'$HOME'} ;; ('$CLAUDE_JOB_DIR'*) p=$jd${2#'$CLAUDE_JOB_DIR'} ;; ('${CLAUDE_JOB_DIR}'*) p=$jd${2#'${CLAUDE_JOB_DIR}'} ;; (/*) p=$2 ;; (*) p=$1/$2 ;; esac
   if [ -d "$p" ]; then (cd "$p" && pwd -P); else d=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) && echo "$d/$(basename "$p")"; fi; }
 # Why a Bash command needs the user's own consent (a system setting, typing into another app, a machine-wide install), or
 # nothing.
@@ -53,7 +54,9 @@ case $event in
         # swarm pw), with its parallelism capped, however the worker typed it. The Bash timeout goes to its maximum,
         # so the wait for a free slot never kills the build.
         case $cmd in (*"swarm heavy"*|*"swarm pw"*) ;; (*)
-          via=$(printf '%s' "$cmd" | awk -v s="$s" '
+          # Words inside a double-quoted string are text, not a command: a swarm-log summary saying "npm test 15/15"
+          # once sent a log line through a heavy slot.
+          via=$(printf '%s' "$cmd" | sed 's/"[^"]*"/""/g' | awk -v s="$s" '
             $0 ~ s"(npx[[:space:]]+)?playwright[[:space:]]+test" { print "pw"; exit }
             $0 ~ s"cargo[[:space:]]+(build|test|run|check|clippy|bench|tauri|nextest)([[:space:]]|$)" ||
             $0 ~ s"(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?(build|test|e2e|tauri)([[:space:]]|$)" ||
@@ -89,7 +92,7 @@ case $event in
     [ -f "$log" ] || exit 0
     # A request about the session's own scratch folder only (Claude Code guards everything under ~/.claude) needs no
     # person: every ~/.claude path it names must be in that folder.
-    paths=$(printf '%s' "$in" | jq -r '[.tool_input | .. | strings] | join("\n")' | grep -oE "(~|\\$HOME|$HOME)/\.claude[^[:space:]\"';|&)]*" || true)
+    paths=$(printf '%s' "$in" | jq -r '[.tool_input | .. | strings] | join("\n")' | sed -e "s|\\\${CLAUDE_JOB_DIR}|$jd|g" -e "s|\\\$CLAUDE_JOB_DIR|$jd|g" | grep -oE "(~|\\$HOME|$HOME)/\.claude[^[:space:]\"';|&)]*" || true)
     { [ "$(printf '%s' "$in" | jq -r '.tool_name')" != Bash ] || [ -z "$(consent "$(printf '%s' "$in" | jq -r '.tool_input.command // ""')")" ]; } &&
     if [ -n "$paths" ] && ! printf '%s\n' "$paths" | sed -e "s|^~|$HOME|" -e "s|^\\$HOME|$HOME|" | grep -vqE "^$job(/|\$)"; then
       echo '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'; exit 0; fi

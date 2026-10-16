@@ -1182,16 +1182,24 @@ test('unattended: a worker needs no click for its own ~/.claude/jobs/<id>/tmp, n
   fs.mkdirSync(own, { recursive: true }); fs.mkdirSync(path.join(home, '.claude/jobs/0badbeef/tmp'), { recursive: true });
   const hook = (ev, tool, input) => spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], {
     input: JSON.stringify({ hook_event_name: ev, tool_name: tool, tool_input: input, session_id: sid, cwd: root }), encoding: 'utf8',
-    env: Object.assign({}, process.env, { HOME: home, CLAUDE_PROJECT_DIR: root, SWARM_SESSION: 'ua-PRD-01', SWARM_ASK_WAIT: '2' }) });
+    env: Object.assign({}, process.env, { HOME: home, CLAUDE_PROJECT_DIR: root, SWARM_SESSION: 'ua-PRD-01', SWARM_ASK_WAIT: '2', CLAUDE_JOB_DIR: path.dirname(own) }) });
   // Its own scratch folder: writes and rm -r pass the guard; another session's folder and ~/.claude itself do not.
   assert.equal(hook('PreToolUse', 'Write', { file_path: path.join(own, 'click.sh') }).status, 0);
   assert.equal(hook('PreToolUse', 'Bash', { command: `rm -rf ${own}/k02` }).status, 0);
+  assert.equal(hook('PreToolUse', 'Bash', { command: 'rm -rf $CLAUDE_JOB_DIR/tmp/mut' }).status, 0);
+  assert.equal(hook('PreToolUse', 'Bash', { command: 'rm -rf $CLAUDE_JOB_DIR/../0badbeef/tmp' }).status, 2, 'another job, through ..');
+  // A log line that mentions a test run is not a test run: it is not sent through a heavy slot.
+  assert.equal(hook('PreToolUse', 'Bash', { command: `swarm-log ua-QA-01 review_pass 1640 "PASS, npm test 15/15" '{"findings":[{"summary":"mutants keep npm test 15/15"}]}'` }).stdout, '');
+  assert.match(hook('PreToolUse', 'Bash', { command: 'npm test 2>&1 | tail -3' }).stdout, /swarm heavy sh -c/);
   assert.equal(hook('PreToolUse', 'Write', { file_path: path.join(home, '.claude/jobs/0badbeef/tmp/x') }).status, 2);
   assert.equal(hook('PreToolUse', 'Write', { file_path: path.join(home, '.claude/settings.json') }).status, 2);
   // Claude Code asks about its own folder (it guards everything under ~/.claude): allowed at once, no wait on a person.
   const allow = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
   for (const [tool, input] of [['Bash', { command: `T=${own}; cat $T/real.log | head -30; screencapture -x $T/a.png` }], ['Read', { file_path: own + '/real.log' }],
-    ['Bash', { command: 'cat ~/.claude/jobs/e8edcb17/tmp/k02/swarm.log' }]]) {
+    ['Bash', { command: 'cat ~/.claude/jobs/e8edcb17/tmp/k02/swarm.log' }],
+    // As the tabq run's QA-01 wrote it: Claude Code gives the folder as $CLAUDE_JOB_DIR.
+    ['Bash', { command: `cd ${root} && swarm-log ua-QA-01 review_pass 1640 "PASS" '{"commit":"762420a"}'; rm -rf $CLAUDE_JOB_DIR/tmp/mut` }],
+    ['Bash', { command: 'D=${CLAUDE_JOB_DIR}/tmp/mut && rm -rf $D && mkdir -p $D' }]]) {
     const r = hook('PermissionRequest', tool, input);
     assert.equal(r.stdout.trim(), allow, JSON.stringify(input));
   }
