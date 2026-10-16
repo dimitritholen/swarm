@@ -628,7 +628,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  box_head config
                  box_row 'max agents' "${max:-0}$([ "${max:-0}" -gt 0 ] || echo ' (no limit)')"
                  box_row running "$(running_workers) of $(worker_budget | sed 's/^0$/no limit/') workers on this machine"
-                 box_row strain "$(strain | jq -r 'if .known then "\(.state) · swapping \(.swap) pages/s · load \(.load) per core" else "no reading (no guard running)" end')"
+                 box_row strain "$(strain | jq -r 'if .known then "\(.state) · swap \(.swap)/s · load \(.load)/core" else "no reading (no guard running)" end')"
                  box_row memory "$(mem_free)% free · hire at $(min_free)%+ · pause under $(pause_free)%"
                  box_row playwright "${pw:-2} slots$([ "${pw:-2}" -gt 0 ] || echo ' (no limit)')"
                  box_row mode "$([ "$(cfg_get permissions)" = dontAsk ] && echo 'dontAsk: what would ask a person is denied' || echo bypassPermissions)"
