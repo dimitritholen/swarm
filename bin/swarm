@@ -6,6 +6,9 @@ kit=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 # to be in this shell: in Claude Code an ANTHROPIC_API_KEY wins over the login and bills per token. SWARM_API_KEY=1
 # keeps it, for a swarm you mean to run on API billing.
 [ "${SWARM_API_KEY:-}" = 1 ] || unset ANTHROPIC_API_KEY
+# A worker runs its commands in its task worktree (.claude/worktrees/task-<id>): every command but the ones that run
+# there on purpose works from the project root, so the prefix, .swarm/ and a resumed session's folder are the project's.
+case ${1:-} in (heavy|pw|worktree) ;; (*) case $PWD in (*/.claude/worktrees/*) cd "${PWD%%/.claude/worktrees/*}" ;; esac ;; esac
 # Session prefix keeps swarms in different projects apart: wordcount-ORC-01, wordcount-DEV-01, ...
 prefix=${SWARM_PREFIX:-$(basename "$PWD" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//')}
 link_dashboard() { mkdir -p .swarm && ln -sf "$kit/dashboard.html" .swarm/dashboard.html && ln -sfn "$kit/assets" .swarm/assets; }
@@ -40,8 +43,20 @@ roster_roles() { awk -F'|' "$roster_row"'n = $3; gsub(/^ +| +$/, "", n); if (!s[
 role_off() { case " $(cfg_get roles-off) " in *" $1 "*) ;; *) return 1 ;; esac; }
 # Swarm workers running on this machine, every project together: background sessions named <prefix>-<ROLE>-<nn>, ORC aside.
 running_workers() { agents_json | jq '[.[] | .name // "" | select(test("-[A-Z][A-Z0-9]+-[0-9]+$") and (test("-ORC-[0-9]+$") | not))] | length'; }
-# Every Claude background session on this machine. SWARM_AGENTS names a JSON file to read instead, for the tests.
-agents_json() { if [ -n "${SWARM_AGENTS:-}" ]; then cat "$SWARM_AGENTS"; else claude agents --json 2>/dev/null || echo '[]'; fi; }
+# Every Claude background session on this machine. SWARM_AGENTS names a JSON file to read instead, for the tests. The
+# guard sets agents_cache for one beat, so its steps share one `claude agents` call (a node start, ~160 MB) instead of
+# making five.
+agents_json() { if [ -n "${SWARM_AGENTS:-}" ]; then cat "$SWARM_AGENTS"; elif [ -n "${agents_cache:-}" ]; then printf '%s\n' "$agents_cache"
+  else claude agents --json 2>/dev/null || echo '[]'; fi; }
+# The context a session re-reads every turn, in tokens: that of its last response, from its transcript.
+ctx_of() { [ -n "$1" ] || return 0
+  tail -n 200 "$(transcripts)"/*/"$1".jsonl 2>/dev/null | grep '"usage"' | tail -1 | jq -r '.message.usage | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)' 2>/dev/null; }
+# Above this many tokens of context ORC-01 is started fresh, from tasqx and the log, instead of resumed: in one 9-hour
+# run its context grew from 47k to 359k tokens, re-read on every turn. `swarm config orc-context-k N`.
+orc_ctx_max() { v=$(cfg_get orc-context-k); echo $(( ${v:-180} * 1000 )); }
+# The guard runs on this machine, started if it is not (a second one finds its slot taken and leaves). Wakes and hires
+# call it too, so a guard that ended or crashed comes back with the swarm. SWARM_NO_GUARD=1 skips it, for the tests.
+ensure_guard() { [ -n "${SWARM_NO_GUARD:-}" ] || { nohup "$kit/bin/swarm" guard </dev/null >/dev/null 2>&1 & }; }
 # The same, with sessions that have ended (newest last per name). SWARM_AGENTS stands in for both.
 agents_all_json() { if [ -n "${SWARM_AGENTS_ALL:-${SWARM_AGENTS:-}}" ]; then cat "${SWARM_AGENTS_ALL:-$SWARM_AGENTS}"; else claude agents --json --all 2>/dev/null || echo '[]'; fi; }
 # Free memory in percent: macOS's own gauge (the figure memory_pressure prints), else MemAvailable on Linux.
@@ -288,14 +303,35 @@ notify() {
 run_state() {
   jq -s -c --arg orc "$1" --argjson live "${3:-[]}" '
     def t: try (.ts | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch 0;   # 12:00:00.600Z too; a bad ts is not fatal
+    def hm: todate[11:16] + "Z";
     . as $a | ([range(0; length) | select($a[.].type == "project_start")] | last // 0) as $s | $a[$s:] as $ev
     | ([$ev[] | select(.actor == $orc) | t] | max // 0) as $ol
-    | [$ev[] | select((.type == "decision" or .type == "answer") and (.data.resolves // "") != "") | .data.resolves] as $res
+    | ($orc | sub("ORC-01$"; "")) as $p | def full: if startswith($p) then . else $p + . end;
+      [$ev[] | select((.type == "decision" or .type == "answer") and (.data.resolves // "") != "") | .data.resolves] as $res
+    | [$live[] | .name // ""] as $names
+    # Who owes ORC-01 an answer: its last brief, review, test or message to a worker came after that worker last
+    # answered (a reply, a verdict, a delivery, a merge, a message), and ORC-01 has not released it since.
+    | [$ev[] | select(.actor == $orc and (.type | IN("assign", "reassign", "review_assign", "test_assign", "message")) and (.data.to | type) == "string")
+         | {n: (.data.to | full), at: t, task}] | map(select(.n != $orc and (.n | test("-[A-Z][A-Z0-9]*-[0-9]+$"))))
+    | group_by(.n) | map(last) as $briefs
+    | [$briefs[] | .n as $n | .at as $at
+         | select(([$ev[] | select((.actor == $n and (.type | IN("reply", "delivered", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "blocked", "accept", "reject", "advice", "message")))
+                                   or (.type == "release" and ((.data.session // "") | full) == $n)) | t] | max // 0) < $at)] as $owes
     | { ended: any($ev[]; .type == "project_close" or .type == "stop"),
         orcLast: $ol, last: ([$ev[] | t] | max // 0),
-        stuck: [($orc | sub("ORC-01$"; "")) as $p | $live[] | select((.name // "") | startswith($p) and . != $orc) | .name as $n
-                | ([$ev[] | select(.actor == $n) | t] + [(.startedAt // 0) / 1000] | max) as $l
-                | if .state == "blocked" then "\($n) waits for input" elif now - $l >= 900 then "\($n) silent \((now - $l) / 60 | floor) min" else empty end],
+        # Stable lines (a time, never a running count of minutes): the inbox watcher of ORC-01 wakes it when the list changes.
+        # A running session is silent only while it works or owes an answer: an idle one that answered waits, as it should.
+        stuck: ([$live[] | select((.name // "") | startswith($p) and . != $orc) | .name as $n
+                 | select(.state == "blocked" or .status != "idle" or any($owes[]; .n == $n))
+                 | ([$ev[] | select(.actor == $n) | t] + [(.startedAt // 0) / 1000] | max) as $l
+                 | if .state == "blocked" then "\($n) waits for input" elif now - $l >= 900 then "\($n) silent since \($l | hm)" else empty end]
+               # A session that ended without answering: it crashed, or its turn ended on plain text. Nobody else would notice.
+               + [$owes[] | select(.n as $n | ($names | index($n) | not)) | select(now - .at >= 300)
+                 | "\(.n) ended without answering its brief of \(.at | hm)\(if .task then " on #\(.task)" else "" end)"]),
+        owes: [$owes[] | "\(.n) since \(.at | hm)\(if .task then " on #\(.task)" else "" end)"],
+        open_tasks: [$ev | map(select(.task != null)) | group_by(.task)[] | select(any(.type == "task_complete") | not)
+                     | ([.[] | select(.type == "task_create")] | last | .data.title // .summary) as $title
+                     | (last) as $l | "#\(.[0].task) \($title // "")"[0:90] + " — last: \($l.actor | sub("^" + $p; "")) \($l.type) at \($l | t | hm)"],
         ready: [$ev | map(select(.task != null)) | group_by(.task)[]
                 | select(any(.type == "merged") and (any(.type == "task_complete") | not))
                 | ([.[] | select(.type | IN("review_pass", "review_fail"))] | last) as $rv
@@ -327,7 +363,8 @@ supervise_tick() {
     done
     # The budget, every 2 minutes: a notification at 80%, and at 100% the whole swarm is paused the way `swarm pause`
     # pauses it, so only you resume it, after raising the budget (resume refuses while it is spent).
-    if [ $((now - $(jq -r '.costAt // 0' "$st"))) -ge 120 ] && c=$(cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" cost --json 2>/dev/null) && [ "$(echo "$c" | jq .budget)" != null ]; then
+    # Checked only for a project with a budget: the cost reads every transcript of the project.
+    if [ -n "$(cd "$dir" && SWARM_PREFIX=$p cfg_get budget)" ] && [ $((now - $(jq -r '.costAt // 0' "$st"))) -ge 120 ] && c=$(cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" cost --json 2>/dev/null) && [ "$(echo "$c" | jq .budget)" != null ]; then
       usd=$(echo "$c" | jq .usd) bud=$(echo "$c" | jq .budget)
       if [ "$(echo "$c" | jq '.usd >= .budget')" = true ]; then
         if ! grep -qsx "$p" "$(held_file)"; then
@@ -350,13 +387,37 @@ supervise_tick() {
       SWARM_LOG=$log "$kit/bin/swarm-log" swarm capacity - "Room to hire again" '{}' || true; echo "capacity $p"
     fi
     # The workers that look stuck, for ORC-01's inbox watcher (plugins/swarm-hooks): written only when it changes.
-    sl=$(echo "$r" | jq -r '.stuck[]'); [ "$(jq -r '.level // 0' "$(throttle_file)" 2>/dev/null || echo 0)" -lt 2 ] || sl=''   # throttled: frozen workers are silent by design [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"
+    # Throttled at orange or red, frozen workers are silent by design: none is reported then.
+    sl=$(echo "$r" | jq -r '.stuck[]'); [ "$(jq -r '.level // 0' "$(throttle_file)" 2>/dev/null || echo 0)" -lt 2 ] || sl=''
+    [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || { printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"; }
     for t in $(echo "$r" | jq -c '.ready[]'); do
       id=$(echo "$t" | jq -r .task)
       tasqx done "$id" >/dev/null 2>&1 || continue
       SWARM_LOG=$log "$kit/bin/swarm-log" swarm task_complete "$id" "Completed by the guard: reviewed, tested and merged" "$(echo "$t" | jq -c '{reviewer, tester, commit}')" || true
       echo "complete $p #$id"
     done
+    # An idle ORC-01 that is running can still be out of reach, or too big. Without a live inbox watcher it hears a
+    # worker's SendMessage but nothing in the log (a printed reply, a stuck worker, your answer): stopped, the wake below
+    # resumes it with them. That is the 2h25m a review lay unseen in the swarmtray run. Deaf for 40 s, so a watcher that is
+    # just starting is not mistaken for none. And over orc-context-k it is stopped even with nothing new, because
+    # the next wake then starts it fresh from tasqx and the log (swarm wake).
+    orow=$(echo "$agents" | jq -c --arg n "$p-ORC-01" '[.[] | select(.name == $n)] | last // empty')
+    if [ -n "$orow" ] && [ "$(echo "$orow" | jq -r '.status // ""')" = idle ] && ! grep -qsx "$p" "$(held_file)" "$(paused_file)"; then
+      ctx=$(ctx_of "$(echo "$orow" | jq -r '.sessionId // empty')") why=''
+      if [ "${ctx:-0}" -ge "$(orc_ctx_max)" ]; then why="its context is $((ctx / 1000))k tokens: the next wake starts it fresh"
+      elif kill -0 "$(cat "$dir/.swarm/orc-watch" 2>/dev/null || echo x)" 2>/dev/null || [ "$(echo "$r" | jq '(.unseen | length) + (.stuck | length)')" -eq 0 ]; then
+        jq -c 'del(.deaf)' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
+      elif [ "$(jq -r '.deaf // 0' "$st")" = 0 ]; then jq -c --argjson t "$now" '.deaf = $t' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
+      elif [ $((now - $(jq -r .deaf "$st"))) -ge 40 ]; then why='idle with no inbox watcher, and news in the log'; fi
+      if [ -n "$why" ]; then
+        claude stop "$(echo "$orow" | jq -r .id)" >/dev/null 2>&1 || true
+        for _ in 1 2 3 4 5; do [ -n "${SWARM_AGENTS:-}" ] || agents_cache=; agents_json | jq -e --arg n "$p-ORC-01" '.[] | select(.name == $n)' >/dev/null || break; sleep 1; done
+        live=$(echo "$live" | grep -vx "$p-ORC-01" || true)
+        jq -c 'del(.deaf) | .wake = 0' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
+        SWARM_LOG=$log "$kit/bin/swarm-log" swarm orc_stop - "Stopped the idle ORC-01: $why" "{\"context\":${ctx:-0}}" || true
+        echo "orc_stop $p"
+      fi
+    fi
     echo "$live" | grep -qx "$p-ORC-01" && continue
     grep -qsx "$p" "$(held_file)" "$(paused_file)" && continue
     w=$(jq -r '.wake // 0' "$st") tries=$(jq -r '.tries // 0' "$st") beats=$(jq -r '.beats // 0' "$st")
@@ -563,7 +624,7 @@ start() {
   if [ $# -gt 0 ]; then box_status "$c_clay" 'starting ORC-01 with your idea'; else box_status "$c_clay" 'starting ORC-01' 'type your idea at its prompt'; fi
   touch .swarm/events.jsonl; register_project "$prefix" "$(pwd -P)"
   # The guard (memory and supervision), one per machine: a second start finds the slot taken and leaves. It outlives this terminal.
-  nohup "$kit/bin/swarm" guard >/dev/null 2>&1 &
+  ensure_guard
   # Any words after `swarm` (or `swarm start`) become ORC-01's first message: the project idea.
   idea=${*:-}
   # shellcheck disable=SC2046 # worker_flags is meant to split into flags
@@ -729,7 +790,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
   config)        # swarm config [KEY N]: machine-wide settings. For max-agents and playwright-slots, 0 means no limit.
                  shift
                  case "${1:-}" in
-                   max-agents|min-free-mem|pause-free-mem|playwright-slots|heartbeat-min|sandbox|heavy-slots)
+                   max-agents|min-free-mem|pause-free-mem|playwright-slots|heartbeat-min|sandbox|heavy-slots|orc-context-k|guard-idle-min)
                      case "${2:-}" in (''|*[!0-9]*) echo "usage: swarm config $1 N" >&2; exit 1 ;; esac
                      cfg_set "$1" "$2" "$gcfg" ;;
                    resources)
@@ -739,7 +800,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                      case "${2:-}" in (bypassPermissions|dontAsk) ;; (*) echo "usage: swarm config permissions bypassPermissions|dontAsk" >&2; exit 1 ;; esac
                      cfg_set "$1" "$2" "$gcfg" ;;
                    '') ;;
-                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N | heavy-slots N | heartbeat-min N | sandbox 0|1 | permissions bypassPermissions|dontAsk | resources auto|eco|max]" >&2; exit 1 ;;
+                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N | heavy-slots N | heartbeat-min N | orc-context-k N | guard-idle-min N | sandbox 0|1 | permissions bypassPermissions|dontAsk | resources auto|eco|max]" >&2; exit 1 ;;
                  esac
                  max=$(cfg_get max-agents) pw=$(cfg_file_get playwright-slots "$gcfg" || true)
                  box_head config
@@ -749,6 +810,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  box_row strain "$(strain | jq -r 'if .known then "\(.state) · swap \(.swap)/s · load \(.load)/core" else "no reading (no guard running)" end')"
                  box_row memory "$(mem_free)% free · hire at $(min_free)%+ · pause under $(pause_free)%"
                  box_row playwright "${pw:-2} slots$([ "${pw:-2}" -gt 0 ] || echo ' (no limit)')"
+                 box_row 'orc fresh' "over $(( $(orc_ctx_max) / 1000 ))k tokens of context"
                  box_row mode "$([ "$(cfg_get permissions)" = dontAsk ] && echo 'dontAsk: what would ask a person is denied' || echo bypassPermissions)"
                  box_row sandbox "$([ "$(cfg_get sandbox)" = 1 ] && echo "on: Bash runs in Claude Code's sandbox" || echo off)"
                  box_row paused "$(cat "$(paused_file)" "$(held_file)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' | grep . || echo none)"
@@ -780,19 +842,29 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                    record) record_resources ;;
                    background) background_sessions ;;
                    throttle) throttle_step ;;
-                   loop) trap 'resume_all' EXIT; trap 'exit 0' INT TERM HUP; idle=0 n=0 hold=0
+                   loop) trap 'resume_all' EXIT; trap 'exit 0' INT TERM HUP; g_idle=0 g_beat=0 g_hold=0
                          # A 5-second beat: the recorder every beat, supervision and the memory guard every fourth
                          # (20 s), and after a pause or resume the memory guard waits 90 s before it acts again.
-                         while [ $idle -lt 3 ]; do
+                         # It ends a minute after the last project leaves the registry, or after guard-idle-min (default
+                         # 30) minutes with no swarm session running at all and nothing it paused: then nothing can
+                         # log, and a registered project left behind (a run abandoned unclosed, a test) kept a guard
+                         # beating forever. A wake or a hire starts it again. Its counters carry a g_ prefix: the steps it calls are
+                         # functions in this same shell, and throttle_step's n once reset the beat, so every beat ran the 20-second steps.
+                         g_im=$(cfg_file_get guard-idle-min "$gcfg" || echo 30)
+                         while :; do
+                           [ -s "$(projects_file)" ] && g_lim=$(( g_im * 3 )) || g_lim=3
+                           [ "$g_idle" -lt "$g_lim" ] || break
                            record_resources 2>/dev/null || true
                            throttle_step >/dev/null 2>&1 || true
-                           if [ $((n % 4)) -eq 0 ]; then
-                             if agents_json | jq -e '.[] | select((.name // "") | test("-ORC-01$"))' >/dev/null || [ -s "$(paused_file)" ] || [ -s "$(projects_file)" ]; then idle=0; else idle=$((idle + 1)); fi
+                           if [ $((g_beat % 4)) -eq 0 ]; then
+                             agents_cache=$(claude agents --json 2>/dev/null || echo '[]')
+                             if agents_json | jq -e '.[] | select((.name // "") | test("-[A-Z][A-Z0-9]*-[0-9]+$"))' >/dev/null || [ -s "$(paused_file)" ]; then g_idle=0; else g_idle=$((g_idle + 1)); fi
                              supervise_tick >/dev/null 2>&1 || true
                              background_sessions 2>/dev/null || true
-                             if [ "$hold" -le 0 ]; then [ -z "$(guard_tick)" ] || hold=18; fi
+                             if [ "$g_hold" -le 0 ]; then [ -z "$(guard_tick)" ] || g_hold=18; fi
+                             agents_cache=
                            fi
-                           n=$((n + 1)) hold=$((hold - 1)); sleep 5
+                           g_beat=$((g_beat + 1)) g_hold=$((g_hold - 1)); sleep 5
                          done ;;
                    '') with_slot guard 1 0 "$kit/bin/swarm" guard loop ;;
                    *) echo "usage: swarm guard [tick|supervise|record|background|throttle]" >&2; exit 1 ;;
@@ -812,7 +884,25 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  [ -n "$sid" ] || { echo "swarm: no earlier session named $name: hire it instead" >&2; exit 1; }
                  why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: wake refused: $why" >&2; exit 1; }
                  # How much the session re-reads every turn: the context of its last response.
-                 ctx=$(tail -n 200 "$(transcripts)"/*/"$sid".jsonl 2>/dev/null | grep '"usage"' | tail -1 | jq -r '.message.usage | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)' 2>/dev/null)
+                 ctx=$(ctx_of "$sid"); ensure_guard
+                 # ORC-01 past orc-context-k starts fresh: same name, tasqx and the log as its memory, and a digest of
+                 # the open work from the log, so a turn costs a fresh session's context again instead of all of it.
+                 if [ "$(role_of "$2")" = ORC ] && [ "${ctx:-0}" -ge "$(orc_ctx_max)" ] && [ -f .swarm/events.jsonl ]; then
+                   d=$(run_state "$name" .swarm/events.jsonl "$(agents_json)")
+                   "$kit/bin/swarm-log" swarm orc_fresh - "Started a fresh ORC-01: the last one carried $((ctx / 1000))k tokens of context" "{\"context\":$ctx}" || true
+                   prepare_project
+                   # shellcheck disable=SC2046 # worker_flags is meant to split into flags
+                   exec claude --bg $(worker_flags ORC-01) -n "$name" --append-system-prompt "$(cat "$kit/prompts/ORC-01.md")
+<session_prefix>$prefix</session_prefix>" "You are a fresh ORC-01 session. The project is under way: the ORC-01 before you ended with $((ctx / 1000))k tokens of context, and you take over from tasqx and .swarm/events.jsonl, which hold everything. Follow <start>, then read the tail of the log. From the log:
+Open tasks:
+$(echo "$d" | jq -r '.open_tasks[-25:][] | "- " + .')
+Workers who owe you an answer:
+$(echo "$d" | jq -r 'if (.owes | length) == 0 then "- none" else .owes[] | "- " + . end')
+Open escalations:
+$(echo "$d" | jq -r 'if (.open | length) == 0 then "- none" else .open[] | "- \(.id): \(.q)" end')
+The message that woke you:
+$3"
+                 fi
                  [ -z "$ctx" ] || [ "$ctx" -lt 100000 ] || echo "swarm: $name carries $((ctx / 1000))k tokens of context, re-read every turn: for a new task, release it and hire it fresh" >&2
                  prepare_project; exec claude --bg --resume "$sid" "$3" ;;
   release)       # swarm release SESSION: stop a worker and every process it left running. `claude stop` ends the session
@@ -956,7 +1046,7 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  # start instead of starting a session with no flags, which would load the user's whole personal setup.
                  why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: hire refused: $why" >&2; echo "--refused-by-swarm"; exit 1; }
                  # Trust the folder again on every hire: another Claude process can write ~/.claude.json back without it.
-                 prepare_project; worker_flags "$2" ;;
+                 prepare_project; ensure_guard; worker_flags "$2" ;;
   install)       # Install the marketplace plugins plugins/manifest names. A plugin you did not have stays disabled for your own
                  # sessions: workers switch it on per session. Also fetches the pinned MCP packages once, so hires start fast.
                  jq -e '."anthropic-agent-skills"' ~/.claude/plugins/known_marketplaces.json >/dev/null 2>&1 || claude plugin marketplace add anthropics/skills

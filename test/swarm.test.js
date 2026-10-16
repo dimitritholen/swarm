@@ -12,7 +12,7 @@ const swarm = path.join(kit, 'bin/swarm');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-test-'));
 // A large machine by default, so a test never depends on this one's memory; the budget test sets its own.
-const env = (cfg, extra) => Object.assign({}, process.env, { XDG_CONFIG_HOME: cfg, NO_COLOR: '1', SWARM_HW: '64 16' }, extra);
+const env = (cfg, extra) => Object.assign({}, process.env, { XDG_CONFIG_HOME: cfg, NO_COLOR: '1', SWARM_HW: '64 16', SWARM_NO_GUARD: '1' }, extra);
 const run = (args, opts) => spawnSync(swarm, args, Object.assign({ encoding: 'utf8' }, opts));
 const state = (pid) => execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()[0];
 
@@ -292,7 +292,9 @@ test('guard supervision: wakes an ended ORC-01 with the replies it has not seen,
 test('guard supervision: heartbeat after a quiet spell, never while an escalation waits for you, and one notification', () => {
   const quiet = supervised('sb', [
     { ts: iso(40), actor: 'sb-ORC-01', type: 'project_start', summary: 'go' },
-    { ts: iso(30), actor: 'sb-ORC-01', type: 'assign', task: '1', summary: 'x', data: { to: 'sb-DEV-01' } }
+    { ts: iso(30), actor: 'sb-ORC-01', type: 'assign', task: '1', summary: 'x', data: { to: 'sb-DEV-01' } },
+    { ts: iso(25), actor: 'sb-DEV-01', type: 'reply', task: '1', summary: 'DONE #1' },   // answered, and seen: quiet, not stuck
+    { ts: iso(24), actor: 'sb-ORC-01', type: 'decision', task: '1', summary: 'wait for review slot' }
   ]);
   assert.equal(quiet.tick(), 'wake sb heartbeat');
   assert.match(quiet.calls(), /nothing was logged for 20 minutes/);
@@ -451,14 +453,14 @@ test('guard supervision: completes a reviewed, tested and merged task, and names
   assert.equal(fs.readFileSync(path.join(bin, 'tasqx-calls'), 'utf8'), 'done 2\n', 'only the task with review, test and merge');
   const done = p.log().find((x) => x.type === 'task_complete');
   assert.deepEqual([done.actor, done.task, done.data], ['swarm', '2', { reviewer: 'sx-QA-01', tester: 'sx-TST-01', commit: 'abc123' }]);
-  assert.match(p.calls(), /These workers look stuck:\n- sx-DEV-01 silent 30 min\n- sx-QA-01 waits for input/);
+  assert.match(p.calls(), /These workers look stuck:\n- sx-DEV-01 silent since \d\d:\d\dZ\n- sx-QA-01 waits for input/);
   assert.doesNotMatch(p.calls(), /sx-TST-01 silent/, 'started just now');
   assert.equal(p.tick(), '', 'completed once; no second wake within 2 minutes');
   // ORC-01 answers (logs), the replies are seen: only the stuck workers are left, and they wake it 15 minutes apart.
   fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify({ ts: iso(0), actor: 'sx-ORC-01', type: 'decision', task: null, summary: 'ok', data: {} }) + '\n');
   p.state({ wake: Math.floor(Date.now() / 1000) - 901 });
   assert.equal(p.tick(), 'wake sx stuck');
-  assert.match(p.log().pop().summary, /workers look stuck: sx-DEV-01 silent 30 min, sx-QA-01 waits for input/);
+  assert.match(p.log().pop().summary, /workers look stuck: sx-DEV-01 silent since \d\d:\d\dZ, sx-QA-01 waits for input/);
 });
 
 test('swarm-hooks: denies git push, sudo, rm -r and edits outside the project (relative paths and cd resolved), for swarm sessions only', () => {
@@ -891,4 +893,105 @@ test('stepped response: a build too small to matter is not frozen', async () => 
     assert.equal(run(['guard', 'throttle'], { cwd: p.dir, env: e }).stdout.trim(), 'throttle 2', 'orange, but nothing worth freezing');
     assert.notEqual(state(build.pid), 'T');
   } finally { const sub = spawnSync('pgrep', ['-P', String(build.pid)], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean); [...sub.map(Number), build.pid].forEach((q) => { try { process.kill(q, 'SIGKILL'); } catch (x) {} }); }
+});
+
+test('guard supervision: writes the stuck workers for the inbox watcher, with a worker that ended without answering, in stable lines', () => {
+  const p = supervised('st', [
+    { ts: iso(40), actor: 'st-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(30), actor: 'st-ORC-01', type: 'review_assign', task: '7', summary: 'review', data: { to: 'st-QA-01' } },
+    { ts: iso(29), actor: 'st-QA-01', type: 'task_start', task: '7', summary: 'reviewing' },   // then its session ends: silence
+    { ts: iso(28), actor: 'st-ORC-01', type: 'assign', task: '8', summary: 'build', data: { to: 'DEV-01' } },
+    { ts: iso(20), actor: 'st-DEV-01', type: 'reply', task: '8', summary: 'DONE #8' },        // answered: owes nothing
+    { ts: iso(19), actor: 'st-ORC-01', type: 'message', task: '9', summary: 'brief', data: { to: 'st-FED-01' } },
+    { ts: iso(18), actor: 'st-ORC-01', type: 'release', summary: 'done', data: { session: 'FED-01' } },   // released: owes nothing
+    { ts: iso(2), actor: 'st-ORC-01', type: 'assign', task: '10', summary: 'build', data: { to: 'st-INT-01' } }   // too recent
+  ], { live: [{ name: 'st-ORC-01', status: 'busy' }] });
+  p.tick();
+  const stuck = fs.readFileSync(path.join(p.dir, '.swarm/stuck'), 'utf8');
+  assert.match(stuck, /^st-QA-01 ended without answering its brief of \d\d:\d\dZ on #7\n$/);
+  const before = fs.statSync(path.join(p.dir, '.swarm/stuck')).mtimeMs;
+  p.tick(); assert.equal(fs.statSync(path.join(p.dir, '.swarm/stuck')).mtimeMs, before, 'unchanged list: file untouched, no new wake');
+});
+
+test('guard supervision: stops an idle ORC-01 that has no inbox watcher and has news, then wakes it with the news', () => {
+  const p = supervised('dw', [
+    { ts: iso(10), actor: 'dw-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(1), actor: 'dw-DEV-01', type: 'reply', task: '1', summary: 'DONE #1' }
+  ], { live: [{ name: 'dw-ORC-01', id: 'o1', sessionId: 'sid-dw', status: 'idle' }] });
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[ "$1" != stop ] || echo '[]' > "$SWARM_AGENTS"\n`);
+  assert.equal(p.tick(), '', 'deaf for the first time: give a starting watcher a moment');
+  assert.doesNotMatch(p.calls(), /stop/);
+  const st = path.join(p.cfg, 'swarm/supervise/dw.json');
+  fs.writeFileSync(st, JSON.stringify(Object.assign(JSON.parse(fs.readFileSync(st, 'utf8')), { deaf: Math.floor(Date.now() / 1000) - 60 })));
+  assert.equal(p.tick(), 'orc_stop dw\nwake dw unseen');
+  assert.match(p.calls(), /^stop o1$/m);
+  assert.match(p.calls(), /--resume sid-dw The swarm guard woke you[\s\S]*dw-DEV-01 reply #1: DONE #1/);
+  // With a live watcher it is left alone.
+  const q = supervised('dl', [{ ts: iso(10), actor: 'dl-ORC-01', type: 'project_start', summary: 'go' }, { ts: iso(1), actor: 'dl-DEV-01', type: 'reply', task: '1', summary: 'DONE #1' }],
+    { live: [{ name: 'dl-ORC-01', id: 'o1', sessionId: 'sid-dl', status: 'idle' }] });
+  fs.writeFileSync(path.join(q.dir, '.swarm/orc-watch'), String(process.pid));
+  q.state({ deaf: Math.floor(Date.now() / 1000) - 60 });
+  assert.equal(q.tick(), ''); assert.doesNotMatch(q.calls(), /stop|resume/);
+});
+
+test('ORC-01 over orc-context-k: the guard stops it while idle, and swarm wake starts it fresh with the open work', () => {
+  const p = supervised('fr', [
+    { ts: iso(10), actor: 'fr-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(9), actor: 'fr-ORC-01', type: 'task_create', task: '4', summary: 'Parser', data: { title: 'Parse the config file' } },
+    { ts: iso(8), actor: 'fr-ORC-01', type: 'assign', task: '4', summary: 'build', data: { to: 'fr-DEV-01' } },
+    { ts: iso(7), actor: 'fr-ORC-01', type: 'escalate', summary: 'q', data: { id: 'esc-1', question: 'Publish to npm?' } }
+  ], { live: [{ name: 'fr-ORC-01', id: 'o1', sessionId: 'sid-fr', status: 'idle' }, { name: 'fr-DEV-01', status: 'busy', startedAt: Date.now() }] });
+  const home = path.dirname(p.cfg), tr = path.join(home, '.claude/projects/x');
+  fs.mkdirSync(tr, { recursive: true });
+  fs.writeFileSync(path.join(tr, 'sid-fr.jsonl'), JSON.stringify({ type: 'assistant', message: { id: 'm', usage: { input_tokens: 5, cache_read_input_tokens: 250000, cache_creation_input_tokens: 0 } } }) + '\n');
+  fs.writeFileSync(path.join(p.dir, '.swarm/orc-watch'), String(process.pid));   // even with a watcher
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[ "$1" != stop ] || jq '[.[] | select(.name != "fr-ORC-01")]' "$SWARM_AGENTS" > "$SWARM_AGENTS.t" && mv "$SWARM_AGENTS.t" "$SWARM_AGENTS"\n`);
+  assert.match(p.tick(), /^orc_stop fr/);
+  assert.match(p.log().find((x) => x.type === 'orc_stop').summary, /context is 250k tokens/);
+  run(['wake', 'ORC-01', 'DONE #4'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'fr' }) });
+  const call = p.calls();
+  assert.doesNotMatch(call, /--resume sid-fr DONE #4/);
+  assert.match(call, /^--bg --disallowedTools mcp__computer-use .* -n fr-ORC-01 --append-system-prompt <role>/m);
+  assert.match(call, /You are a fresh ORC-01 session/);
+  assert.match(call, /#4 Parse the config file — last: ORC-01 escalate|#4 Parse the config file — last: ORC-01 assign/);
+  assert.match(call, /fr-DEV-01 since \d\d:\d\dZ on #4/);
+  assert.match(call, /esc-1: Publish to npm\?/);
+  assert.match(call, /The message that woke you:\nDONE #4/);
+  assert.equal(p.log().pop().type, 'orc_fresh');
+  // Under the limit it is resumed as before.
+  fs.writeFileSync(path.join(p.cfg, 'swarm/config'), 'orc-context-k 400\n');
+  run(['wake', 'ORC-01', 'again'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'fr' }) });
+  assert.match(p.calls(), /--bg --resume sid-fr again/);
+});
+
+test('a worker running swarm in its task worktree works on the project: prefix and log are the project root', () => {
+  const dir = path.join(tmp(), 'proj'), wt = path.join(dir, '.claude/worktrees/task-12/src');
+  fs.mkdirSync(wt, { recursive: true }); fs.mkdirSync(path.join(dir, '.swarm'));
+  assert.equal(run(['prefix'], { cwd: wt, env: env(tmp()) }).stdout.trim(), 'proj');
+  fs.writeFileSync(path.join(dir, '.swarm/config'), 'test-cmd npm test\n');
+  assert.equal(run(['test-cmd'], { cwd: wt, env: env(tmp()) }).stdout.trim(), 'npm test');
+  assert.equal(run(['heavy', 'pwd'], { cwd: wt, env: env(tmp()) }).stdout.trim(), fs.realpathSync(wt), 'a build still runs where it was typed');
+});
+
+test('guard: ends when no swarm session runs for guard-idle-min, though projects stay registered', () => {
+  const cfg = tmp(), dir = tmp(); fs.mkdirSync(path.join(dir, '.swarm')); fs.mkdirSync(path.join(cfg, 'swarm'));
+  fs.writeFileSync(path.join(cfg, 'swarm/projects'), 'gone\t' + dir + '\n');
+  fs.writeFileSync(path.join(cfg, 'swarm/config'), 'guard-idle-min 0\n');
+  const agents = path.join(cfg, 'agents.json'); fs.writeFileSync(agents, '[]');
+  const r = spawnSync(swarm, ['guard', 'loop'], { env: env(cfg, { SWARM_AGENTS: agents }), encoding: 'utf8', timeout: 20000 });
+  assert.equal(r.status, 0, 'ended on its own'); assert.equal(r.error, undefined);
+  assert.match(fs.readFileSync(path.join(cfg, 'swarm/projects'), 'utf8'), /^gone\t/, 'still registered: the next wake or hire restarts the guard');
+});
+
+test('guard supervision: a running worker that answered and sits idle is not stuck; one that owes an answer is', () => {
+  const p = supervised('si', [
+    { ts: iso(60), actor: 'si-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(50), actor: 'si-ORC-01', type: 'assign', task: '1', summary: 'a', data: { to: 'si-PRD-01' } },
+    { ts: iso(40), actor: 'si-PRD-01', type: 'reject', task: '1', summary: 'REJECT' },
+    { ts: iso(50), actor: 'si-ORC-01', type: 'assign', task: '2', summary: 'b', data: { to: 'si-DEV-01' } }
+  ], { live: [{ name: 'si-ORC-01', status: 'busy' }, { name: 'si-PRD-01', status: 'idle', startedAt: 1 }, { name: 'si-DEV-01', status: 'idle', startedAt: 1 }] });
+  p.tick();
+  assert.match(fs.readFileSync(path.join(p.dir, '.swarm/stuck'), 'utf8'), /^si-DEV-01 silent since \d\d:\d\dZ\n$/);
 });
