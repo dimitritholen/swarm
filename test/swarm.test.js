@@ -602,3 +602,32 @@ test('swarm attach: opens a running session of this project in a terminal, and r
   const gone = run(['attach', 'QA-01'], { cwd: p.dir, env: p.e });
   assert.equal(gone.status, 1); assert.match(gone.stderr, /sa2-QA-01 is not running/);
 });
+
+test('resource recorder: reads pressure, not free percent, on macOS and Linux, and keeps its file small', () => {
+  const cfg = tmp(), fake = tmp(), file = path.join(cfg, 'swarm/resources.jsonl');
+  const rec = (extra) => run(['guard', 'record'], { cwd: cfg, env: env(cfg, extra) });
+  // Linux: the level comes from PSI, the swap-out rate from two readings of pswpout.
+  fs.mkdirSync(path.join(fake, 'pressure'));
+  const proc = (some, full, pswpout) => {
+    fs.writeFileSync(path.join(fake, 'pressure/memory'), `some avg10=${some} avg60=1.00 avg300=1.00 total=1\nfull avg10=${full} avg60=0.00 avg300=0.00 total=1\n`);
+    fs.writeFileSync(path.join(fake, 'meminfo'), 'MemTotal: 8000000 kB\nMemAvailable: 2400000 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n');
+    fs.writeFileSync(path.join(fake, 'vmstat'), `pswpin 1\npswpout ${pswpout}\n`);
+    fs.writeFileSync(path.join(fake, 'loadavg'), '9.50 7.00 5.00 3/900 1234\n');
+  };
+  const linux = { SWARM_OS: 'Linux', SWARM_PROC: fake, SWARM_MEM_FREE: '30' };
+  proc('2.00', '0.00', 1000); rec(linux);
+  proc('25.00', '0.00', 1000); fs.writeFileSync(path.join(cfg, 'swarm/sense.prev'), `${Math.floor(Date.now() / 1000) - 10} 0\n`); rec(linux);
+  proc('50.00', '12.00', 1000); rec(linux);
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(lines.map((l) => l.lvl), [1, 2, 4], 'normal, warning, critical from PSI, at the same 30% free');
+  assert.ok(lines[1].swapRate >= 90 && lines[1].swapRate <= 110, 'about 1000 pages over 10 s');
+  assert.deepEqual([lines[0].swapMB, lines[0].load, lines[0].free], [1024, 9.5, 30]);
+  assert.ok(Array.isArray(lines[0].top) && lines[0].top.length > 0 && typeof lines[0].top[0].mb === 'number');
+  // macOS on this machine, or a fake reading anywhere: one line per beat.
+  const f2 = path.join(tmp(), 'sense.json'); fs.writeFileSync(f2, '{"lvl":4,"swapRate":500,"swapMB":6000,"load":24,"cpus":8,"free":27}');
+  rec({ SWARM_SENSE: f2 });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').pop()).lvl, 4);
+  // Over about 4 MB the older half goes.
+  fs.writeFileSync(file, (JSON.stringify({ pad: 'x'.repeat(1000) }) + '\n').repeat(4100)); rec({ SWARM_SENSE: f2 });
+  assert.ok(fs.statSync(file).size < 2200000);
+});

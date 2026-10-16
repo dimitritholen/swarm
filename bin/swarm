@@ -46,6 +46,41 @@ agents_all_json() { if [ -n "${SWARM_AGENTS_ALL:-${SWARM_AGENTS:-}}" ]; then cat
 mem_free() {
   [ -z "${SWARM_MEM_FREE:-}" ] || { echo "$SWARM_MEM_FREE"; return; }
   sysctl -n kern.memorystatus_level 2>/dev/null || awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { print t ? int(a * 100 / t) : 100 }' /proc/meminfo 2>/dev/null || echo 100; }
+# What the host feels like right now, as one JSON object: the kernel's memory pressure level (1 normal, 2 warning,
+# 4 critical), pages swapped out per second since the last reading, swap in use, the 1-minute load and the core count,
+# and free memory in percent. Free memory alone misleads: macOS compresses and swaps long before it drops, so a host
+# can be sluggish at 29% free. macOS reads its pressure level and vm_stat; Linux derives the level from PSI
+# (/proc/pressure/memory, the share of time tasks stalled on memory), else from MemAvailable. SWARM_SENSE names a JSON
+# file to read instead; SWARM_OS and SWARM_PROC run the Linux readings against a fake /proc. Both for the tests.
+sense() {
+  [ -z "${SWARM_SENSE:-}" ] || { cat "$SWARM_SENSE"; return; }
+  prev=$(dirname "$gcfg")/sense.prev now=$(date +%s) proc=${SWARM_PROC:-/proc}
+  if [ "${SWARM_OS:-$(uname)}" = Darwin ]; then
+    lvl=$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null || echo 1)
+    so=$(vm_stat | awk '/^Swapouts:/ { gsub(/\./, "", $2); print $2 }')
+    swap=$(sysctl -n vm.swapusage | awk '{ gsub(/M/, "", $6); print int($6) }')
+    load=$(sysctl -n vm.loadavg | awk '{ print $2 }') cpus=$(sysctl -n hw.ncpu)
+  else
+    lvl=$(awk '/^some/ { split($2, a, "="); s = a[2] } /^full/ { split($2, a, "="); f = a[2] }
+               END { if (s == "") exit 1; print (f >= 10 || s >= 40) ? 4 : (s >= 10 ? 2 : 1) }' "$proc/pressure/memory" 2>/dev/null) ||
+      lvl=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { p = t ? a * 100 / t : 100; print p < 5 ? 4 : (p < 15 ? 2 : 1) }' "$proc/meminfo")
+    so=$(awk '/^pswpout/ { print $2 }' "$proc/vmstat" 2>/dev/null)
+    swap=$(awk '/^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { print int((t - f) / 1024) }' "$proc/meminfo")
+    load=$(cut -d' ' -f1 "$proc/loadavg") cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)
+  fi
+  rate=0; if { read -r pt ps < "$prev"; } 2>/dev/null && [ "$now" -gt "$pt" ] && [ -n "$so" ]; then rate=$(( (so - ps) / (now - pt) )); fi
+  [ -z "$so" ] || { mkdir -p "$(dirname "$prev")" && echo "$now $so" > "$prev"; }
+  printf '{"lvl":%s,"swapRate":%s,"swapMB":%s,"load":%s,"cpus":%s,"free":%s}\n' "${lvl:-1}" "$rate" "${swap:-0}" "${load:-0}" "${cpus:-1}" "$(mem_free)"; }
+# The flight recorder: every 5 seconds one line in resources.jsonl next to the machine config, with sense() and the
+# six process groups that hold the most memory, so a slowdown can be read afterwards even when nobody could type during
+# it. Capped at about 4 MB: past that the older half goes.
+record_resources() {
+  f=$(dirname "$gcfg")/resources.jsonl; mkdir -p "$(dirname "$f")"
+  top=$(ps -axo rss=,pcpu=,comm= 2>/dev/null | awk '{ n = $3; sub(".*/", "", n); m[n] += $1; c[n] += $2; k[n]++ }
+        END { for (x in m) printf "%d\t%.1f\t%d\t%s\n", m[x] / 1024, c[x], k[x], x }' | sort -rn | head -6 |
+        jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {n: .[3], mb: (.[0] | tonumber), cpu: (.[1] | tonumber), k: (.[2] | tonumber)})')
+  sense | jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson top "${top:-[]}" '{ts: $ts} + . + {top: $top}' >> "$f"
+  if [ "$(wc -c < "$f")" -gt 4000000 ]; then tail -n "$(( $(wc -l < "$f") / 2 ))" "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi; }
 # Memory thresholds in percent free: under min-free-mem no worker starts; under pause-free-mem the guard pauses a swarm.
 min_free() { v=$(cfg_file_get min-free-mem "$gcfg" || true); echo "${v:-20}"; }
 pause_free() { v=$(cfg_file_get pause-free-mem "$gcfg" || true); echo "${v:-10}"; }
@@ -561,14 +596,21 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  case "${2:-}" in
                    tick) guard_tick ;;
                    supervise) supervise_tick ;;
-                   loop) trap 'resume_all' EXIT; trap 'exit 0' INT TERM HUP; idle=0
+                   record) record_resources ;;
+                   loop) trap 'resume_all' EXIT; trap 'exit 0' INT TERM HUP; idle=0 n=0 hold=0
+                         # A 5-second beat: the recorder every beat, supervision and the memory guard every fourth
+                         # (20 s), and after a pause or resume the memory guard waits 90 s before it acts again.
                          while [ $idle -lt 3 ]; do
-                           if agents_json | jq -e '.[] | select((.name // "") | test("-ORC-01$"))' >/dev/null || [ -s "$(paused_file)" ] || [ -s "$(projects_file)" ]; then idle=0; else idle=$((idle + 1)); fi
-                           supervise_tick >/dev/null 2>&1 || true
-                           if [ -n "$(guard_tick)" ]; then sleep 90; else sleep 20; fi
+                           record_resources 2>/dev/null || true
+                           if [ $((n % 4)) -eq 0 ]; then
+                             if agents_json | jq -e '.[] | select((.name // "") | test("-ORC-01$"))' >/dev/null || [ -s "$(paused_file)" ] || [ -s "$(projects_file)" ]; then idle=0; else idle=$((idle + 1)); fi
+                             supervise_tick >/dev/null 2>&1 || true
+                             if [ "$hold" -le 0 ]; then [ -z "$(guard_tick)" ] || hold=18; fi
+                           fi
+                           n=$((n + 1)) hold=$((hold - 1)); sleep 5
                          done ;;
                    '') with_slot guard 1 0 "$kit/bin/swarm" guard loop ;;
-                   *) echo "usage: swarm guard [tick|supervise]" >&2; exit 1 ;;
+                   *) echo "usage: swarm guard [tick|supervise|record]" >&2; exit 1 ;;
                  esac ;;
   worker-prompt) cat "$kit/prompts/WORKER.md"
                  # Optional role add-on: DEV-01 and DEV-02 both read prompts/roles/DEV.md.
