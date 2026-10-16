@@ -103,12 +103,38 @@ background_sessions() {
 min_free() { v=$(cfg_file_get min-free-mem "$gcfg" || true); echo "${v:-20}"; }
 pause_free() { v=$(cfg_file_get pause-free-mem "$gcfg" || true); echo "${v:-10}"; }
 # Why a new worker session may not start now, or nothing. Checked by worker-flags (hire) and wake.
+# A hire this project was refused for lack of room, so the guard can tell ORC-01 when there is room again.
+refused_mark() { [ ! -d .swarm ] || touch .swarm/refused; }
+# This machine's memory in GB and its cores. SWARM_HW="<GB> <cores>" stands in, for the tests.
+hardware() { [ -z "${SWARM_HW:-}" ] || { echo "$SWARM_HW"; return; }
+  if [ "$(uname)" = Darwin ]; then echo "$(( $(sysctl -n hw.memsize) / 1073741824 )) $(sysctl -n hw.ncpu)"
+  else echo "$(awk '/^MemTotal:/ { print int($2 / 1048576 + 0.5) }' /proc/meminfo) $(getconf _NPROCESSORS_ONLN)"; fi; }
+# How many workers this machine carries at once (ORC-01 aside): `swarm config max-agents N`, 0 for no limit, or by
+# default one per 2.5 GB of memory, at least 2 and at most one per core. A session holds 0.3 to 0.5 GB, and its builds,
+# tests and browsers the rest: 8 GB gives 3.
+worker_budget() { m=$(cfg_get max-agents); [ -z "$m" ] || { echo "$m"; return; }
+  hardware | awk '{ n = int($1 / 2.5); if (n < 2) n = 2; if (n > $2) n = $2; print n }'; }
+# How strained the machine has been over the last minute, from the guard's recorder: green, yellow, orange or red,
+# with the averages it came from. Swap-out rate and load per core decide, not the pressure level: on an 8 GB Mac with a
+# busy swarm macOS sat at level 2 (warning) in 1488 of 1490 readings, calm or not, while the swap-out rate (p50 0,
+# p99 1944 pages/s) and the load (up to 16 on 8 cores, while rustc built) told the busy minutes apart. Level 4
+# (critical) is red at once. No reading in the last 30 seconds (no guard running) is green: there is nothing to go on.
+strain() { f=$(dirname "$gcfg")/resources.jsonl
+  tail -n 12 "$f" 2>/dev/null | jq -sc --arg now "$(date -u +%s)" '
+    map(select((.ts | fromdateiso8601) > ($now | tonumber) - 60)) as $r
+    | if ($r | length) == 0 or ($r[-1].ts | fromdateiso8601) < ($now | tonumber) - 30 then {state: "green", known: false}
+      else (($r | map(.swapRate) | add) / ($r | length)) as $swap | (($r | map(.load / .cpus) | add) / ($r | length)) as $load
+        | {swap: ($swap | floor), load: ($load * 100 | round / 100), lvl: ($r | map(.lvl) | max), known: true}
+        | .state = (if .lvl >= 4 or .swap >= 3000 then "red" elif .swap >= 1000 or .load >= 2 then "orange"
+                    elif .swap >= 250 or .load >= 1.5 then "yellow" else "green" end) end' 2>/dev/null || echo '{"state":"green","known":false}'; }
 refusal() {
   # ORC-01 is never refused: a worker wakes it to deliver a reply, and a refused wake would lose that reply.
   [ "$(role_of "$1")" != ORC ] || return 0
   if role_off "$(role_of "$1")"; then echo "$(role_of "$1") is switched off for this project (swarm roles): pick a role from swarm roster"; return; fi
-  max=$(cfg_get max-agents)
-  if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish, then hire again"; return; fi
+  max=$(worker_budget)
+  if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then refused_mark; echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish; the swarm wakes you when there is room"; return; fi
+  st=$(strain)
+  if [ "$(echo "$st" | jq -r .state)" != green ]; then refused_mark; echo "the machine is under strain ($(echo "$st" | jq -r '"\(.state): swapping \(.swap) pages/s, load \(.load) per core"')): wait, or release an idle worker; the swarm wakes you when there is room"; return; fi
   free=$(mem_free) min=$(min_free)
   if [ "$free" -lt "$min" ]; then echo "low on memory, $free% free (swarm config min-free-mem $min): release an idle worker or wait for one to finish, then hire again"; return; fi
   why=$(over_budget); [ -z "$why" ] || echo "over budget, $why: the user raises it with swarm budget USD"
@@ -252,7 +278,7 @@ run_state() {
                 | select($rv.type == "review_pass" and ((any(.type == "test_assign") | not) or $ts.type == "test_pass"))
                 | {task: .[0].task, reviewer: $rv.actor, tester: $ts.actor, commit: ([.[] | select(.type == "merged")] | last | .data.commit)}],
         unseen: [$ev[] | select(.actor != $orc and t > $ol
-                   and (.type | IN("message", "reply", "waiting", "task_complete", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
+                   and (.type | IN("message", "reply", "waiting", "task_complete", "capacity", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
                  | "\(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"],
         open: [$ev[] | select(.type == "escalate") | {id: (.data.id // .ts), q: (.data.question // .summary)} | select(.id as $i | $res | index($i) | not)],
         waiting: [$ev[] | select(.type == "waiting") | {id: "\(.actor)@\(.ts)", q: "\(.actor) waits on you: \(.data.message // .summary)"}] }' "$2"; }
@@ -289,6 +315,12 @@ supervise_tick() {
     fi
     # A task that passed review, passed its test when one was assigned, and is merged is done: complete it in tasqx and
     # log task_complete now, so it does not wait for ORC-01's next turn. ORC-01 still completes what is never merged.
+    # A hire was refused for lack of room, and now there is room: say so, once, in the log, where ORC-01's inbox watcher
+    # and the guard's own wake find it.
+    if [ -f "$dir/.swarm/refused" ] && [ -z "$(cd "$dir" && SWARM_PREFIX=$p refusal "$p-DEV-99" 2>/dev/null)" ]; then
+      rm -f "$dir/.swarm/refused"
+      SWARM_LOG=$log "$kit/bin/swarm-log" swarm capacity - "Room to hire again" '{}' || true; echo "capacity $p"
+    fi
     # The workers that look stuck, for ORC-01's inbox watcher (plugins/swarm-hooks): written only when it changes.
     sl=$(echo "$r" | jq -r '.stuck[]'); [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"
     for t in $(echo "$r" | jq -c '.ready[]'); do
@@ -595,7 +627,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  max=$(cfg_get max-agents) pw=$(cfg_file_get playwright-slots "$gcfg" || true)
                  box_head config
                  box_row 'max agents' "${max:-0}$([ "${max:-0}" -gt 0 ] || echo ' (no limit)')"
-                 box_row running "$(running_workers) workers on this machine"
+                 box_row running "$(running_workers) of $(worker_budget | sed 's/^0$/no limit/') workers on this machine"
+                 box_row strain "$(strain | jq -r 'if .known then "\(.state) · swapping \(.swap) pages/s · load \(.load) per core" else "no reading (no guard running)" end')"
                  box_row memory "$(mem_free)% free · hire at $(min_free)%+ · pause under $(pause_free)%"
                  box_row playwright "${pw:-2} slots$([ "${pw:-2}" -gt 0 ] || echo ' (no limit)')"
                  box_row mode "$([ "$(cfg_get permissions)" = dontAsk ] && echo 'dontAsk: what would ask a person is denied' || echo bypassPermissions)"

@@ -11,7 +11,8 @@ const kit = path.join(__dirname, '..');
 const swarm = path.join(kit, 'bin/swarm');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-test-'));
-const env = (cfg, extra) => Object.assign({}, process.env, { XDG_CONFIG_HOME: cfg, NO_COLOR: '1' }, extra);
+// A large machine by default, so a test never depends on this one's memory; the budget test sets its own.
+const env = (cfg, extra) => Object.assign({}, process.env, { XDG_CONFIG_HOME: cfg, NO_COLOR: '1', SWARM_HW: '64 16' }, extra);
 const run = (args, opts) => spawnSync(swarm, args, Object.assign({ encoding: 'utf8' }, opts));
 const state = (pid) => execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()[0];
 
@@ -701,4 +702,32 @@ test('guard: puts each swarm session and the processes it runs at background pri
     const kids = spawnSync('pgrep', ['-P', String(s1.pid)], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
     [...kids.map(Number), s1.pid, other.pid].forEach((p) => { try { process.kill(p, 'SIGKILL'); } catch (x) {} });
   }
+});
+
+test('worker budget from the hardware, a strain gate from the recorder, and word to ORC-01 when there is room again', () => {
+  const p = supervised('wb', [{ ts: iso(5), actor: 'wb-ORC-01', type: 'project_start', summary: 'go' }],
+    { live: ['DEV-01', 'QA-01', 'TST-01'].map((r, i) => ({ name: 'wb-' + r, id: 'x' + i, state: 'working', status: 'busy' })) });
+  const hire = (extra) => run(['worker-flags', 'FED-01'], { cwd: p.dir, env: Object.assign({}, p.e, extra) });
+  // 8 GB and 8 cores carry 3 workers; 3 run, so a fourth waits; 32 GB carries more; max-agents overrides.
+  assert.match(hire({ SWARM_HW: '8 8' }).stderr, /at capacity, 3 workers already run/);
+  assert.ok(fs.existsSync(path.join(p.dir, '.swarm/refused')));
+  assert.equal(hire({ SWARM_HW: '32 8' }).status, 0);
+  assert.equal(hire({ SWARM_HW: '4 2' }).stderr.match(/at capacity, (\d)/)[1], '2', 'never fewer than 2');
+  assert.match(run(['config'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_HW: '8 8' }) }).stdout, /3 of 3 workers/);
+  // The recorder's last minute decides the strain: calm is green, swapping or overloaded is not.
+  const rec = path.join(p.cfg, 'swarm/resources.jsonl');
+  const lines = (swapRate, load, lvl) => Array.from({ length: 6 }, (_, i) => JSON.stringify({ ts: new Date(Date.now() - (50 - i * 10) * 1000).toISOString().replace(/\.\d+Z$/, 'Z'), lvl: lvl || 2, swapRate, swapMB: 6000, load, cpus: 8, free: 30 })).join('\n') + '\n';
+  fs.writeFileSync(rec, lines(10, 4)); assert.equal(hire().status, 0, 'calm, at pressure level 2 like this Mac always is');
+  fs.writeFileSync(rec, lines(600, 4)); assert.match(hire().stderr, /under strain \(yellow: swapping 600 pages\/s, load 0.5 per core\)/);
+  fs.writeFileSync(rec, lines(10, 17)); assert.match(hire().stderr, /under strain \(orange: swapping 10 pages\/s, load 2.13 per core\)/);
+  fs.writeFileSync(rec, lines(10, 4, 4)); assert.match(hire().stderr, /under strain \(red/);
+  // Room again: the guard logs `capacity` once, and the refusal mark goes.
+  assert.equal(p.tick().split('\n').filter((l) => l.startsWith('capacity')).length, 0, 'still strained');
+  fs.writeFileSync(rec, lines(10, 4));
+  assert.match(p.tick(), /capacity wb/);
+  assert.equal(p.log().filter((x) => x.type === 'capacity').length, 1);
+  assert.ok(!fs.existsSync(path.join(p.dir, '.swarm/refused')));
+  assert.doesNotMatch(p.tick(), /capacity/, 'once');
+  // An old reading (no guard running) is no reason to refuse.
+  fs.writeFileSync(rec, lines(5000, 20).replace(/"ts":"[^"]+"/g, '"ts":"2026-01-01T00:00:00Z"')); assert.equal(hire().status, 0);
 });
