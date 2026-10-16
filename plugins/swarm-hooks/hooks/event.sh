@@ -35,7 +35,8 @@ case $event in
         # and not asked in chat: Claude Code is told to ask, so the request reaches the dashboard's Approve and Deny
         # (PermissionRequest below), and an approval is the permission system's, which no message can forge.
         why=$(printf '%s' "$cmd" | awk -v s="$s" '
-          $0 ~ s"osascript" && /System Events|appearance|dark mode|AppleInterfaceStyle/ { print "changes a macOS system setting"; exit }
+          $0 ~ s"osascript" && (/appearance preferences|dark mode|AppleInterfaceStyle|set [^\047]*preferences/ || /System Events"? to (shut down|restart|log out|sleep)/) { print "changes a macOS system setting"; exit }
+          $0 ~ s"osascript" && /System Events/ && /keystroke|key code/ { print "types into another app"; exit }
           $0 ~ s"(defaults[[:space:]]+(write|delete)|tccutil|launchctl|networksetup|pmset|scutil|systemsetup)([[:space:]]|$)" { print "changes a system setting"; exit }
           $0 ~ s"killall[[:space:]]+(Dock|Finder|SystemUIServer|ControlCenter)" { print "restarts a part of the desktop"; exit }
           $0 ~ s"(brew[[:space:]]+(install|uninstall|upgrade|reinstall|tap)|cargo[[:space:]]+install|gem[[:space:]]+install|pipx[[:space:]]+install)([[:space:]]|$)" { print "installs software for the whole machine"; exit }

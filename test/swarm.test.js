@@ -643,12 +643,16 @@ test('swarm-hooks: a command that needs the user\'s consent is asked, so it reac
   };
   for (const c of [`osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'`,
     'defaults write -g AppleInterfaceStyle Dark', 'brew install ffmpeg', 'npm install -g serve', 'cd x && pip install --user rich',
-    'killall Dock', 'cargo install tauri-cli']) {
+    'killall Dock', 'cargo install tauri-cli', `osascript -e 'tell application "System Events" to keystroke "q" using command down'`,
+    `osascript -e 'tell application "System Events" to sleep'`, `osascript -e 'tell application "System Events" to set require password to wake of security preferences to false'`]) {
     const o = pre(c);
     assert.ok(o && o.permissionDecision === 'ask', 'asked: ' + c);
     assert.match(o.permissionDecisionReason, /the user decides, on the swarm dashboard/);
   }
-  for (const c of ['npm install', 'npm run build', 'cargo build --release', 'osascript -e \'display notification "hi"\'', 'brew list', 'defaults read -g AppleInterfaceStyle', 'pip install -r requirements.txt'])
+  for (const c of ['npm install', 'npm run build', 'cargo build --release', 'osascript -e \'display notification "hi"\'', 'brew list', 'defaults read -g AppleInterfaceStyle', 'pip install -r requirements.txt',
+    `sleep 4; osascript -e 'tell application "System Events" to tell (first process whose unix id is 62556) to get every menu bar item of menu bar 2'`,
+    `osascript -e 'tell application "System Events" to click menu bar item 1 of menu bar 2 of process "swarmtray"'`,
+    `mkdir -p a; osascript -e 'tell application "System Events" to tell (first process whose unix id is 62556) to click menu bar item 1 of menu bar 2'; sleep 1.5; screencapture -x a/x.png`])
     assert.notEqual((pre(c) || {}).permissionDecision, 'ask', 'not asked: ' + c);
 });
 
