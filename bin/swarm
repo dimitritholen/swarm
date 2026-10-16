@@ -106,7 +106,8 @@ pause_free() { v=$(cfg_file_get pause-free-mem "$gcfg" || true); echo "${v:-10}"
 # Heavy slots: builds and test suites at once on this machine. `swarm config heavy-slots N`, or one per 4 cores and per
 # 4 GB of memory, at least 1: 2 on an 8 GB, 8-core Mac.
 heavy_slots() { v=$(cfg_file_get heavy-slots "$gcfg" || true); [ -z "$v" ] || { echo "$v"; return; }
-  hardware | awk '{ n = int($2 / 4); m = int($1 / 4); if (m < n) n = m; if (n < 1) n = 1; print n }'; }
+  case $(profile) in (eco) echo 1 ;; (max) hardware | awk '{ n = int($2 / 2); if (n < 1) n = 1; print n }' ;;
+    (*) hardware | awk '{ n = int($2 / 4); m = int($1 / 4); if (m < n) n = m; if (n < 1) n = 1; print n }' ;; esac; }
 # A hire this project was refused for lack of room, so the guard can tell ORC-01 when there is room again.
 refused_mark() { [ ! -d .swarm ] || touch .swarm/refused; }
 # This machine's memory in GB and its cores. SWARM_HW="<GB> <cores>" stands in, for the tests.
@@ -117,20 +118,35 @@ hardware() { [ -z "${SWARM_HW:-}" ] || { echo "$SWARM_HW"; return; }
 # default one per 2.5 GB of memory, at least 2 and at most one per core. A session holds 0.3 to 0.5 GB, and its builds,
 # tests and browsers the rest: 8 GB gives 3.
 worker_budget() { m=$(cfg_get max-agents); [ -z "$m" ] || { echo "$m"; return; }
-  hardware | awk '{ n = int($1 / 2.5); if (n < 2) n = 2; if (n > $2) n = $2; print n }'; }
+  case $(profile) in (max) echo 0 ;; (eco) hardware | awk '{ n = int($1 / 4); if (n < 1) n = 1; if (n > $2) n = $2; print n }' ;;
+    (*) hardware | awk '{ n = int($1 / 2.5); if (n < 2) n = 2; if (n > $2) n = $2; print n }' ;; esac; }
+# How much of the machine the swarm may take: `swarm config resources auto|eco|max`. auto (the default) sizes it to the
+# hardware; eco leaves more for you (a worker per 4 GB, one heavy slot, eases sooner); max gives the swarm the
+# machine (no worker budget, a heavy slot per 2 cores, eases later; level 4, critical, is still red). max-agents and
+# heavy-slots override their part.
+profile() { v=$(cfg_get resources); case $v in (eco|max) echo "$v" ;; (*) echo auto ;; esac; }
 # How strained the machine has been over the last minute, from the guard's recorder: green, yellow, orange or red,
 # with the averages it came from. Swap-out rate and load per core decide, not the pressure level: on an 8 GB Mac with a
 # busy swarm macOS sat at level 2 (warning) in 1488 of 1490 readings, calm or not, while the swap-out rate (p50 0,
 # p99 1944 pages/s) and the load (up to 16 on 8 cores, while rustc built) told the busy minutes apart. Level 4
 # (critical) is red at once. No reading in the last 30 seconds (no guard running) is green: there is nothing to go on.
 strain() { f=$(dirname "$gcfg")/resources.jsonl w=${1:-60}
-  tail -n "$(( w / 5 + 2 ))" "$f" 2>/dev/null | jq -sc --arg now "$(date -u +%s)" --argjson w "$w" '
+  case $(profile) in (eco) th='[150, 1.2, 600, 1.6, 2000]' ;; (max) th='[600, 2.0, 2000, 3.0, 5000]' ;; (*) th='[250, 1.5, 1000, 2.0, 3000]' ;; esac
+  tail -n "$(( w / 5 + 2 ))" "$f" 2>/dev/null | jq -sc --arg now "$(date -u +%s)" --argjson w "$w" --argjson th "$th" '
     map(select((.ts | fromdateiso8601) > ($now | tonumber) - $w)) as $r
     | if ($r | length) == 0 or ($r[-1].ts | fromdateiso8601) < ($now | tonumber) - 30 then {state: "green", known: false}
       else (($r | map(.swapRate) | add) / ($r | length)) as $swap | (($r | map(.load / .cpus) | add) / ($r | length)) as $load
         | {swap: ($swap | floor), load: ($load * 100 | round / 100), lvl: ($r | map(.lvl) | max), known: true}
-        | .state = (if .lvl >= 4 or .swap >= 3000 then "red" elif .swap >= 1000 or .load >= 2 then "orange"
-                    elif .swap >= 250 or .load >= 1.5 then "yellow" else "green" end) end' 2>/dev/null || echo '{"state":"green","known":false}'; }
+        | .state = (if .lvl >= 4 or .swap >= $th[4] then "red" elif .swap >= $th[2] or .load >= $th[3] then "orange"
+                    elif .swap >= $th[0] or .load >= $th[1] then "yellow" else "green" end) end' 2>/dev/null || echo '{"state":"green","known":false}'; }
+# The machine at a glance, for `swarm resources` and the dashboard: the strain, workers against the budget, heavy slots
+# in use, and what the stepped response has eased.
+resources_json() {
+  busy=$(slot_groups | grep -c '^heavy' || true)
+  jq -cn --argjson s "$(strain)" --argjson run "$(running_workers)" --argjson b "$(worker_budget)" --argjson h "$(heavy_slots)" --argjson hb "${busy:-0}" \
+    --argjson t "$(cat "$(throttle_file)" 2>/dev/null || echo '{"level":0,"actions":[]}')" --arg pr "$(profile)" \
+    '$s + {profile: $pr, running: $run, budget: $b, heavy: {slots: $h, busy: $hb},
+          throttle: {level: ($t.level // 0), actions: [($t.actions // [])[] | {kind, what: (.session // .slot)}]}}'; }
 refusal() {
   # ORC-01 is never refused: a worker wakes it to deliver a reply, and a refused wake would lose that reply.
   [ "$(role_of "$1")" != ORC ] || return 0
@@ -600,7 +616,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return r.returncode == 0, (r.stdout + r.stderr).strip()
     def do_GET(self):
         if not self.path.startswith("/api/"): return super().do_GET()
-        act = {"/api/agents": ["sessions"], "/api/cost": ["cost", "--json"]}.get(self.path)
+        act = {"/api/agents": ["sessions"], "/api/cost": ["cost", "--json"], "/api/resources": ["resources", "--json"]}.get(self.path)
         if not act or not self.ours(): return self.send_error(403)
         ok, out = self.run(act)
         self.reply(200 if ok else 500, json.loads(out) if ok else {"out": out})
@@ -702,15 +718,19 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                    max-agents|min-free-mem|pause-free-mem|playwright-slots|heartbeat-min|sandbox|heavy-slots)
                      case "${2:-}" in (''|*[!0-9]*) echo "usage: swarm config $1 N" >&2; exit 1 ;; esac
                      cfg_set "$1" "$2" "$gcfg" ;;
+                   resources)
+                     case "${2:-}" in (auto|eco|max) ;; (*) echo "usage: swarm config resources auto|eco|max" >&2; exit 1 ;; esac
+                     cfg_set "$1" "$2" "$gcfg" ;;
                    permissions)
                      case "${2:-}" in (bypassPermissions|dontAsk) ;; (*) echo "usage: swarm config permissions bypassPermissions|dontAsk" >&2; exit 1 ;; esac
                      cfg_set "$1" "$2" "$gcfg" ;;
                    '') ;;
-                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N | heavy-slots N | heartbeat-min N | sandbox 0|1 | permissions bypassPermissions|dontAsk]" >&2; exit 1 ;;
+                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N | heavy-slots N | heartbeat-min N | sandbox 0|1 | permissions bypassPermissions|dontAsk | resources auto|eco|max]" >&2; exit 1 ;;
                  esac
                  max=$(cfg_get max-agents) pw=$(cfg_file_get playwright-slots "$gcfg" || true)
                  box_head config
                  box_row 'max agents' "${max:-0}$([ "${max:-0}" -gt 0 ] || echo ' (no limit)')"
+                 box_row resources "$(profile) · swarm config resources auto|eco|max"
                  box_row running "$(running_workers) of $(worker_budget | sed 's/^0$/no limit/') workers on this machine"
                  box_row strain "$(strain | jq -r 'if .known then "\(.state) · swap \(.swap)/s · load \(.load)/core" else "no reading (no guard running)" end')"
                  box_row memory "$(mem_free)% free · hire at $(min_free)%+ · pause under $(pause_free)%"
@@ -829,6 +849,14 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                    osascript -e "tell application \"Terminal\" to do script \"claude attach $id\"" -e 'tell application "Terminal" to activate' >/dev/null && echo "Opened $name in Terminal"
                  elif command -v x-terminal-emulator >/dev/null; then x-terminal-emulator -e claude attach "$id" >/dev/null 2>&1 & echo "Opened $name in a terminal"
                  else echo "Run in a terminal: claude attach $id"; fi ;;
+  resources)     # swarm resources [--json]: the machine as the resource manager sees it.
+                 [ "${2:-}" != --json ] || { resources_json; exit; }
+                 r=$(resources_json); box_head "resources · $(echo "$r" | jq -r .profile)"
+                 box_row strain "$(echo "$r" | jq -r 'if .known then "\(.state) · swap \(.swap)/s · load \(.load)/core" else "no reading (no guard running)" end')"
+                 box_row workers "$(echo "$r" | jq -r '"\(.running) of \(if .budget == 0 then "no limit" else .budget end)"')"
+                 box_row heavy "$(echo "$r" | jq -r '"\(.heavy.busy) of \(.heavy.slots) slots building"')"
+                 box_row eased "$(echo "$r" | jq -r 'if (.throttle.actions | length) == 0 then "nothing" else (.throttle.actions | map(.kind + " " + .what) | join(", ")) end')"
+                 box_status "$c_ok" ok 'swarm config resources auto|eco|max' ;;
   permit)        # swarm permit ASK-ID allow|deny: your answer to a session's permission request (plugins/swarm-hooks logged it
                  # as `waiting` with that ask id; the dashboard's Approve and Deny run this). The waiting hook hands it on.
                  case "${2:-}" in (''|*[!0-9-]*) echo "usage: swarm permit <ask-id> allow|deny" >&2; exit 1 ;; esac
@@ -927,6 +955,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

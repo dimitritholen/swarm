@@ -793,3 +793,18 @@ test('stepped response: yellow releases the longest-idle worker, orange freezes 
       [...sub.map(Number), c.pid].forEach((q) => { try { process.kill(q, 'SIGCONT'); process.kill(q, 'SIGKILL'); } catch (x) {} }); }
   }
 });
+
+test('resources profile: eco leaves the machine more room, max gives the swarm more, and swarm resources shows it', () => {
+  const p = supervised('rp', [{ ts: iso(5), actor: 'rp-ORC-01', type: 'project_start', summary: 'go' }]);
+  const e = Object.assign({}, p.e, { SWARM_HW: '8 8' });
+  const res = () => JSON.parse(run(['resources', '--json'], { cwd: p.dir, env: e }).stdout);
+  fs.writeFileSync(path.join(p.cfg, 'swarm/resources.jsonl'), Array.from({ length: 13 }, (_, i) => JSON.stringify({ ts: new Date(Date.now() - (60 - i * 5) * 1000).toISOString().replace(/\.\d+Z$/, 'Z'), lvl: 2, swapRate: 200, swapMB: 6000, load: 10, cpus: 8, free: 30 })).join('\n') + '\n');
+  let r = res(); assert.deepEqual([r.profile, r.budget, r.heavy.slots, r.state], ['auto', 3, 2, 'green']);
+  run(['config', 'resources', 'eco'], { cwd: p.dir, env: e });
+  r = res(); assert.deepEqual([r.profile, r.budget, r.heavy.slots, r.state], ['eco', 2, 1, 'yellow'], 'eco eases at 150 pages/s');
+  run(['config', 'resources', 'max'], { cwd: p.dir, env: e });
+  r = res(); assert.deepEqual([r.profile, r.budget, r.heavy.slots, r.state], ['max', 0, 4, 'green']);
+  assert.equal(run(['config', 'resources', 'turbo'], { cwd: p.dir, env: e }).status, 1);
+  run(['config', 'max-agents', '5'], { cwd: p.dir, env: e }); assert.equal(res().budget, 5, 'max-agents overrides its part');
+  assert.deepEqual(res().throttle, { level: 0, actions: [] });
+});

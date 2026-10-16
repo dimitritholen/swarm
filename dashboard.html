@@ -132,6 +132,10 @@ details>summary:hover{color:var(--accent)}
       </span>
       <span style="width: 1px; height: 14px; background: var(--line)"></span>
       <span class="nw" style="font-family: var(--mono)">{{eventTotal}} events</span>
+      <template data-k="if" value="{{hasRes}}">
+        <span style="width: 1px; height: 14px; background: var(--line)"></span>
+        <span class="nw" role="status" title="{{resTitle}}" style="display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); color: {{resColor}}"><span class="{{resCls}}" style="width: 7px; height: 7px; border-radius: 50%; background: {{resColor}}"></span>{{resText}}</span>
+      </template>
       <template data-k="if" value="{{hasCost}}">
         <span style="width: 1px; height: 14px; background: var(--line)"></span>
         <span class="nw" title="{{costTitle}}" style="font-family: var(--mono); color: {{costColor}}">{{costText}}</span>
@@ -1300,7 +1304,7 @@ class Component extends DCLogic {
   // New data from the poller (see the live data section below).
   load(live) {
     this.M = SwarmDerive.derive(live.events, live.tq);
-    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = live.error; this.sessions = live.sessions; this.cost = live.cost;
+    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = live.error; this.sessions = live.sessions; this.cost = live.cost; this.res = live.res;
     this.forceUpdate();
   }
 
@@ -1789,6 +1793,16 @@ class Component extends DCLogic {
       hasEsc: !!esc && !P.stopped && s.escHidden !== esc.id, esc: escView, hideEsc: () => this.setState({ escHidden: esc ? esc.id : null }),
       liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : (P.stopped ? 'Stopped' : (P.paused ? 'Paused' : (orcAsleep ? 'ORC asleep' : 'Live'))))), liveColor: P.closed || P.stopped || this.error || !M.events.length ? 'var(--faint)' : (P.paused || orcAsleep ? 'var(--warn)' : 'var(--live)'), liveCls: P.closed || P.stopped || P.paused || orcAsleep || this.error || !M.events.length ? '' : 'pulse',
       liveTitle: orcAsleep ? 'ORC-01\'s session has ended. The swarm guard wakes it when a reply comes in, or after a quiet spell.' : '',
+      // The machine, from `swarm resources --json` (GET api/resources): its strain, and what the guard eased.
+      ...(() => { const r = this.res; if (!r) return { hasRes: false };
+        const color = { green: 'var(--l-done)', yellow: 'var(--warn)', orange: 'var(--warn)', red: 'var(--danger)' }[r.state] || 'var(--faint)';
+        const eased = r.throttle.actions.length;
+        return { hasRes: true, resColor: r.known ? color : 'var(--faint)', resCls: r.state === 'red' || r.state === 'orange' ? 'pulse' : '',
+          resText: 'Machine ' + (r.known ? r.state : 'unknown') + (eased ? ' · eased ' + eased : ''),
+          resTitle: (r.known ? 'Swapping ' + r.swap + ' pages/s, load ' + r.load + ' per core. ' : 'No reading: the swarm guard is not running. ') +
+            'Workers ' + r.running + ' of ' + (r.budget || 'no limit') + ', heavy slots ' + r.heavy.busy + ' of ' + r.heavy.slots + ' building, profile ' + r.profile + '.' +
+            (eased ? ' Eased to keep the machine responsive: ' + r.throttle.actions.map((a) => a.kind + ' ' + a.what).join(', ') + '.' : '') };
+      })(),
       hasCost: !!this.cost, costText: this.cost ? '$' + this.cost.usd.toFixed(2) + (this.cost.budget != null ? ' of $' + this.cost.budget : '') : '',
       costColor: this.cost && this.cost.budget != null && this.cost.usd >= this.cost.budget * 0.8 ? 'var(--warn)' : 'inherit',
       costTitle: 'Estimated at list prices from the sessions\' transcripts (swarm cost).' + (this.cost && this.cost.budget != null ? ' The swarm pauses when it reaches the budget (swarm budget USD).' : ' No budget set: swarm budget USD.'),
@@ -1833,7 +1847,7 @@ class Component extends DCLogic {
  * Poll .swarm/events.jsonl (required) and .swarm/tasqx.json (optional) every 2 s. Re-derive only when a file changed;
  * the log is append-only, so when the old text is a prefix of the new one only the new tail is parsed. */
 const D = window.SwarmDerive;
-const live = { text: '', events: [], tqText: null, tq: null, tqNext: 0, fails: 0, error: null, sessions: null, sessNext: 0, cost: null, costNext: 0 };
+const live = { text: '', events: [], tqText: null, tq: null, tqNext: 0, fails: 0, error: null, sessions: null, sessNext: 0, cost: null, costNext: 0, res: null };
 const app = __boot(Component);
 async function get(url) {
   const r = await fetch(url, { cache: 'no-store' });
@@ -1876,6 +1890,11 @@ async function poll() {
       const next = Array.isArray(list) ? Object.fromEntries(list.map((x) => [D.shortId(x.name), x])) : null;
       if (JSON.stringify(next) !== JSON.stringify(live.sessions)) { live.sessions = next; changed = true; }
     } catch (e) { if (live.sessions) { live.sessions = null; changed = true; } }
+    try {
+      const r = await fetch('api/resources', { headers: { 'X-Swarm': '1' }, cache: 'no-store' });
+      const next = r.ok ? await r.json() : null;
+      if (JSON.stringify(next) !== JSON.stringify(live.res)) { live.res = next; changed = true; }
+    } catch (e) { if (live.res) { live.res = null; changed = true; } }
   }
   // Estimated cost every 30 s, keyed by roster name like the sessions.
   if (location.protocol !== 'file:' && Date.now() >= live.costNext) {
