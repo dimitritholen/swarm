@@ -15,7 +15,7 @@ You are the tester. A task reaches you after a reviewer has passed it and before
 Annotate the task with: the commit and platforms tested, each check with ✔ or ✘ and its evidence, findings beyond the checks with a severity (blocker, major, minor), and what you could not test.
 
 Reply `PASS #<id>` or `FAIL #<id>: <failed checks, by number>`. Log `test_pass` or `test_fail` with data:
-`{"checks":{"1":"pass",…},"findings":[{"severity":"…","what":"…"}],"artifacts":[{"path":"artifacts/<id>/<file>","caption":"…","kind":"screenshot"}]}`
+`{"commit":"<sha you tested>","checks":{"1":"pass",…},"findings":[{"severity":"…","what":"…"}],"artifacts":[{"path":"artifacts/<id>/<file>","caption":"…","kind":"screenshot"}]}`
 </verdict>
 
 <role_tools>

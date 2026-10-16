@@ -339,9 +339,10 @@ run_state() {
                 | ([.[] | select(.type | IN("review_pass", "review_fail"))] | last) as $rv
                 | ([.[] | select(.type | IN("test_pass", "test_fail"))] | last) as $ts
                 | select($rv.type == "review_pass" and ((any(.type == "test_assign") | not) or $ts.type == "test_pass"))
-                | {task: .[0].task, reviewer: $rv.actor, tester: $ts.actor, commit: ([.[] | select(.type == "merged")] | last | .data.commit)}],
+                | {task: .[0].task, reviewer: $rv.actor, tester: $ts.actor, commit: ([.[] | select(.type == "merged")] | last | .data.commit),
+                   reviewed: ($rv.data.commit // ""), tested: ($ts.data.commit // "")}],
         unseen: [$ev[] | select(.actor != $orc and t > $ol
-                   and (.type | IN("message", "reply", "waiting", "task_complete", "capacity", "user_message", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
+                   and (.type | IN("message", "reply", "waiting", "task_complete", "gate", "capacity", "user_message", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
                  | "\(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end)\(if .type == "user_message" then " " + .data.id else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"],
         open: [$ev[] | select(.type == "escalate") | {id: (.data.id // .ts), q: (.data.question // .summary)} | select(.id as $i | $res | index($i) | not)],
         waiting: [$ev[] | select(.type == "waiting") | {id: "\(.actor)@\(.ts)", q: "\(.actor) waits on you: \(.data.message // .summary)"}] }' "$2"; }
@@ -357,6 +358,25 @@ with_activity() {
     printf '%s\t%s\n' "$sid" "$a"
   done | jq -Rsc --argjson ag "$1" '[split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}] | from_entries as $a
     | $ag | map(. + (if (.sessionId // "") != "" and $a[.sessionId] then {active: $a[.sessionId]} else {} end))'; }
+# merge_gate DIR REVIEWED MERGED [TESTED]: why the guard may not complete a merged task, or nothing. What main took in
+# the merge (main before it, from main's reflog, up to MERGED) must be the change that was reviewed (REVIEWED against
+# where it branched), by patch id, so a rebase onto a newer main still passes and anything added after the review does
+# not: in the swarmtray run #1629 merged a timing-test change nobody had reviewed, and the guard completed it.
+merge_gate() {
+  [ -n "$2" ] || { echo "its review_pass names no commit"; return; }
+  [ -n "$3" ] || { echo "its merged event names no commit"; return; }
+  r=$(git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null) || { echo "the reviewed commit $2 is not in the repo"; return; }
+  c=$(git -C "$1" rev-parse -q --verify "$3^{commit}" 2>/dev/null) || { echo "the merged commit $3 is not in the repo"; return; }
+  if [ -n "${4:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$4^{commit}" 2>/dev/null)" != "$r" ]; then echo "the tested commit $4 is not the reviewed commit $2"; return; fi
+  git -C "$1" merge-base --is-ancestor "$c" main 2>/dev/null || { echo "the merged commit $3 is not on main"; return; }
+  [ "$c" != "$r" ] || return 0
+  # main's value before the merge that made it MERGED; without a reflog entry, a merge commit's first parent.
+  b=$(git -C "$1" reflog show --format=%H main 2>/dev/null | awk -v c="$c" 'f { print; exit } $1 == c { f = 1 }')
+  [ -n "$b" ] || b=$(git -C "$1" rev-parse -q --verify "$c^1" 2>/dev/null) || true
+  [ -n "$b" ] || { echo "main's state before the merge of $3 is unknown"; return; }
+  pid() { git -C "$1" diff "$2" "$3" 2>/dev/null | git -C "$1" patch-id --stable 2>/dev/null | cut -d' ' -f1; }
+  got=$(pid "$1" "$b" "$c") want=$(pid "$1" "$(git -C "$1" merge-base "$r" "$b" 2>/dev/null || echo "$r")" "$r")
+  [ -n "$want" ] && [ "$got" = "$want" ] || echo "main took a different change in $3 than the reviewed commit $2"; }
 supervise_tick() {
   rf=$(projects_file); [ -s "$rf" ] || return 0
   sd=$(dirname "$gcfg")/supervise; mkdir -p "$sd"; now=$(date +%s); hb=$(cfg_file_get heartbeat-min "$gcfg" || echo 20)
@@ -406,6 +426,15 @@ supervise_tick() {
     [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || { printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"; }
     for t in $(echo "$r" | jq -c '.ready[]'); do
       id=$(echo "$t" | jq -r .task)
+      # Only the reviewed change: otherwise log why, once per merged commit, and leave the task to ORC-01.
+      gate=$(merge_gate "$dir" "$(echo "$t" | jq -r .reviewed)" "$(echo "$t" | jq -r '.commit // ""')" "$(echo "$t" | jq -r .tested)")
+      if [ -n "$gate" ]; then
+        k="$id@$(echo "$t" | jq -r '.commit // ""')"
+        jq -e --arg k "$k" '(.gated // []) | index($k)' "$st" >/dev/null || {
+          SWARM_LOG=$log "$kit/bin/swarm-log" swarm gate "$id" "Not completed by the guard: $gate. ORC-01 decides" "$(echo "$t" | jq -c --arg w "$gate" '{why: $w, reviewed, commit, tested}')" || true
+          jq -c --arg k "$k" '.gated = ((.gated // []) + [$k])' "$st" > "$st.tmp" && mv "$st.tmp" "$st"; echo "gate $p #$id"; }
+        continue
+      fi
       tasqx done "$id" >/dev/null 2>&1 || continue
       SWARM_LOG=$log "$kit/bin/swarm-log" swarm task_complete "$id" "Completed by the guard: reviewed, tested and merged" "$(echo "$t" | jq -c '{reviewer, tester, commit}')" || true
       echo "complete $p #$id"

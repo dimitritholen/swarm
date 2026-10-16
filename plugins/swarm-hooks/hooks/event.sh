@@ -122,7 +122,7 @@ case $event in
       [ "$(cat "$me" 2>/dev/null)" = $$ ] || exit 0
       [ -z "$tr" ] || [ "$(turns)" = "$t0" ] || exit 0
       tail -n +"$((seen + 1))" "$log" | grep -qE '"type":"(project_close|stop)"' && exit 0
-      new=$(tail -n +"$((seen + 1))" "$log" | jq -r --arg orc "$SWARM_SESSION" 'select(.actor != $orc and (.type | IN("reply", "waiting", "answer", "permit", "blocked", "delivered", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "task_complete", "capacity")))
+      new=$(tail -n +"$((seen + 1))" "$log" | jq -r --arg orc "$SWARM_SESSION" 'select(.actor != $orc and (.type | IN("reply", "waiting", "answer", "permit", "blocked", "delivered", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "task_complete", "gate", "capacity")))
         | "- \(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"' 2>/dev/null | tail -n 15)
       stuck=$(cat "$root/.swarm/stuck" 2>/dev/null)
       # The user's chat messages it has not answered yet (no `chat` event naming their id), however long ago they came:

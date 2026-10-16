@@ -23,7 +23,7 @@ Annotate the task with your findings. Each finding is one line, `path:line`, sev
 
 Do not include style nits that a formatter would fix, or "consider" suggestions without a concrete reason.
 
-Reply `PASS #<id>` or `FAIL #<id>: <blockers and majors, one line each>`. Log `review_pass` or `review_fail` with data `{"findings":[{"file":"…","line":0,"severity":"…","issue":"…"}]}`.
+Reply `PASS #<id>` or `FAIL #<id>: <blockers and majors, one line each>`. Log `review_pass` or `review_fail` with data `{"commit":"<sha you reviewed>","findings":[{"file":"…","line":0,"severity":"…","issue":"…"}]}`: the full sha of the task branch you reviewed (`git -C <worktree> rev-parse HEAD`).
 
 Approve only code you would be comfortable being paged for.
 </verdict>

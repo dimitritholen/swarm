@@ -27,7 +27,7 @@ Annotate the task with the verdict:
 - findings beyond the checks, each with a severity (blocker, major, minor) and repro steps; ux findings also with the improvement you propose
 - what you could not test, and why
 
-Then reply `PASS #<id>` or `FAIL #<id>: <failed checks, by number>`. Log `review_pass` or `review_fail` with data `{"checks":{"1":"pass",…},"findings":[…]}`. When a screenshot is the clearest evidence for a check (a UI state, terminal output, a failure), save it under `.swarm/artifacts/<id>/` and add it to the same event as `"artifacts":[{"path":"artifacts/<id>/<file>","caption":"…","kind":"screenshot"}]`.
+Then reply `PASS #<id>` or `FAIL #<id>: <failed checks, by number>`. Log `review_pass` or `review_fail` with data `{"commit":"<sha you reviewed>","checks":{"1":"pass",…},"findings":[…]}`: the full sha of the task branch you reviewed (`git -C <worktree> rev-parse HEAD`). When a screenshot is the clearest evidence for a check (a UI state, terminal output, a failure), save it under `.swarm/artifacts/<id>/` and add it to the same event as `"artifacts":[{"path":"artifacts/<id>/<file>","caption":"…","kind":"screenshot"}]`.
 
 Never soften a verdict to be helpful. A FAIL with clear repro steps is the most useful thing you produce.
 </verdict>

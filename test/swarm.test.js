@@ -435,6 +435,14 @@ test('swarm-hooks: a dialog and a printed reply become waiting and reply events;
   assert.match(flags, /--plugin-dir \S+\/plugins\/swarm-hooks/);
 });
 
+// A git repo in DIR with main at an initial commit; commit(file, text) commits on the current branch and returns the sha.
+function repo(dir) {
+  const git = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, '.gitignore'), '.swarm/\n'); git('add', '.'); git('commit', '-qm', 'init');
+  const commit = (f, text) => { fs.writeFileSync(path.join(dir, f), text); git('add', f); git('commit', '-qm', f); return git('rev-parse', 'HEAD'); };
+  return { git, commit };
+}
+
 test('guard supervision: completes a reviewed, tested and merged task, and names the workers that look stuck', () => {
   const p = supervised('sx', [
     { ts: iso(40), actor: 'sx-ORC-01', type: 'project_start', summary: 'go' },
@@ -449,10 +457,13 @@ test('guard supervision: completes a reviewed, tested and merged task, and names
   ], { live: [{ name: 'sx-DEV-01', state: 'working', startedAt: 1 }, { name: 'sx-QA-01', state: 'blocked', startedAt: Date.now() }, { name: 'sx-TST-01', state: 'working', startedAt: Date.now() }] });
   const bin = p.e.PATH.split(':')[0];
   fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/tasqx-calls"\n`, { mode: 0o755 });
+  // #2 was reviewed and tested at the commit that was merged to main.
+  const g = repo(p.dir); const c2 = g.commit('two.txt', 'two');
+  fs.writeFileSync(path.join(p.dir, '.swarm/events.jsonl'), p.log().map((x) => JSON.stringify(x.task === '2' && /pass|merged/.test(x.type) ? Object.assign(x, { data: { commit: c2 } }) : x)).join('\n') + '\n');
   assert.equal(p.tick(), 'complete sx #2\nwake sx unseen');
   assert.equal(fs.readFileSync(path.join(bin, 'tasqx-calls'), 'utf8'), 'done 2\n', 'only the task with review, test and merge');
   const done = p.log().find((x) => x.type === 'task_complete');
-  assert.deepEqual([done.actor, done.task, done.data], ['swarm', '2', { reviewer: 'sx-QA-01', tester: 'sx-TST-01', commit: 'abc123' }]);
+  assert.deepEqual([done.actor, done.task, done.data], ['swarm', '2', { reviewer: 'sx-QA-01', tester: 'sx-TST-01', commit: c2 }]);
   assert.match(p.calls(), /These workers look stuck:\n- sx-DEV-01 silent since \d\d:\d\dZ\n- sx-QA-01 waits for input/);
   assert.doesNotMatch(p.calls(), /sx-TST-01 silent/, 'started just now');
   assert.equal(p.tick(), '', 'completed once; no second wake within 2 minutes');
@@ -1083,4 +1094,37 @@ test('stuck detection: a worker that did nothing for 15 minutes is silent', () =
     p.tick();
     assert.match(fs.readFileSync(path.join(p.dir, '.swarm/stuck'), 'utf8'), /^id15-DEV-01 silent since \d\d:\d\dZ\n$/);
   } finally { spawnSync('pkill', ['-P', String(idle.pid)]); idle.kill('SIGKILL'); }
+});
+
+test('merge gate: the guard completes a task only when main took the reviewed change; otherwise it logs why and leaves it to ORC-01', () => {
+  const p = supervised('mg', [{ ts: iso(40), actor: 'mg-ORC-01', type: 'project_start', summary: 'go' }],
+    { live: [{ name: 'mg-ORC-01', status: 'busy' }] });
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/tasqx-calls"\n`, { mode: 0o755 });
+  const calls = () => { try { return fs.readFileSync(path.join(bin, 'tasqx-calls'), 'utf8'); } catch (x) { return ''; } };
+  const g = repo(p.dir);
+  const add = (e) => fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify(Object.assign({ ts: iso(0), summary: e.type, data: {} }, e)) + '\n');
+  // #5: reviewed at r5, then the builder adds a change nobody reviewed and merges both (the #1629 case).
+  g.git('checkout', '-qb', 'task/5'); const r5 = g.commit('five.txt', 'five');
+  add({ actor: 'mg-QA-01', type: 'review_pass', task: '5', data: { commit: r5 } });
+  const x5 = g.commit('timing.test.js', 'loosened'); g.git('checkout', '-q', 'main'); g.git('merge', '-q', '--ff-only', 'task/5');
+  add({ actor: 'mg-DEV-01', type: 'merged', task: '5', data: { commit: x5 } });
+  // #6: reviewed at r6; main moves on meanwhile; the builder rebases (a new sha, the same change) and merges.
+  g.git('checkout', '-qb', 'task/6', 'main~2'); const r6 = g.commit('six.txt', 'six');
+  add({ actor: 'mg-QA-01', type: 'review_pass', task: '6', data: { commit: r6 } });
+  g.git('rebase', '-q', 'main'); const m6 = g.git('rev-parse', 'HEAD'); assert.notEqual(m6, r6);
+  g.git('checkout', '-q', 'main'); g.git('merge', '-q', '--ff-only', 'task/6');
+  add({ actor: 'mg-DEV-02', type: 'merged', task: '6', data: { commit: m6.slice(0, 7) } });
+  // #7: the review names no commit.
+  add({ actor: 'mg-QA-01', type: 'review_pass', task: '7' }); add({ actor: 'mg-DEV-02', type: 'merged', task: '7', data: { commit: m6 } });
+  assert.equal(p.tick(), 'gate mg #5\ncomplete mg #6\ngate mg #7');
+  assert.equal(calls(), 'done 6\n', 'only the task whose merged change is the reviewed one');
+  const gates = p.log().filter((x) => x.type === 'gate');
+  assert.deepEqual(gates.map((x) => [x.actor, x.task]), [['swarm', '5'], ['swarm', '7']]);
+  assert.match(gates[0].summary, new RegExp(`main took a different change in ${x5} than the reviewed commit ${r5}`));
+  assert.match(gates[1].summary, /its review_pass names no commit/);
+  assert.equal(p.tick(), '', 'each logged once');
+  // ORC-01 has the merged commit reviewed: now it is the reviewed change, and the guard completes #5.
+  add({ actor: 'mg-REV-01', type: 'review_pass', task: '5', data: { commit: x5 } });
+  assert.equal(p.tick(), 'complete mg #5');
 });
