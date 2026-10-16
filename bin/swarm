@@ -319,7 +319,12 @@ run_state() {
     | [$briefs[] | .n as $n | .at as $at
          | select(([$ev[] | select((.actor == $n and (.type | IN("reply", "delivered", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "blocked", "accept", "reject", "advice", "message")))
                                    or (.type == "release" and ((.data.session // "") | full) == $n)) | t] | max // 0) < $at)] as $owes
+    # Done: it has tasks, every one is complete, and the last acceptance verdict is ACCEPT. Since when, for the guard.
+    | [$ev | map(select(.task != null)) | group_by(.task)[] | any(.type == "task_complete")] as $tc
+    | ([$ev[] | select(.type == "accept" or .type == "reject")] | last) as $verdict
     | { ended: any($ev[]; .type == "project_close" or .type == "stop"),
+        closable: (($tc | length) > 0 and all($tc[]; .) and $verdict.type == "accept"),
+        closableAt: ([$ev[] | select(.type == "accept" or .type == "task_complete") | t] | max // 0),
         orcLast: $ol, last: ([$ev[] | t] | max // 0),
         # Stable lines (a time, never a running count of minutes): the inbox watcher of ORC-01 wakes it when the list changes.
         # A running session is silent only while it works or owes an answer: an idle one that answered waits, as it should.
@@ -388,7 +393,20 @@ supervise_tick() {
     [ -d "$dir" ] || { done_list="$done_list $p"; continue; }
     [ -f "$log" ] || continue
     r=$(run_state "$p-ORC-01" "$log" "$(with_activity "$agents" "$p")"); st=$sd/$p.json; [ -s "$st" ] || echo '{}' > "$st"
-    if [ "$(echo "$r" | jq .ended)" = true ]; then done_list="$done_list $p"; rm -f "$st"; continue; fi
+    # Closed: release whoever still runs (ORC-01 once its turn is over, so its report to you is not cut off), then
+    # leave the registry. A run that closed with workers still hired left sessions behind for good.
+    if [ "$(echo "$r" | jq .ended)" = true ]; then
+      # orc_busy, not left: end_session sets left (POSIX sh functions share globals).
+      orc_busy=0
+      while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        if [ "$(echo "$row" | jq -r .name)" = "$p-ORC-01" ] && [ "$(echo "$row" | jq -r '.status // ""')" != idle ]; then orc_busy=1; continue; fi
+        end_session "$row" 1 >/dev/null 2>&1 || true; echo "release $p $(echo "$row" | jq -r .name)"
+      done <<ROWS
+$(echo "$agents" | jq -c --arg p "$p-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$")))')
+ROWS
+      [ "$orc_busy" = 1 ] || { done_list="$done_list $p"; rm -f "$st"; }; continue
+    fi
     # Every escalation, and every session that waits on a person (a dialog, logged by plugins/swarm-hooks), once, as a
     # notification.
     for id in $(echo "$r" | jq -r --slurpfile s "$st" '(.open + .waiting)[].id | select(. as $i | ($s[0].seen // []) | index($i) | not)'); do
@@ -448,6 +466,7 @@ supervise_tick() {
     if [ -n "$orow" ] && [ "$(echo "$orow" | jq -r '.status // ""')" = idle ] && ! grep -qsx "$p" "$(held_file)" "$(paused_file)"; then
       ctx=$(ctx_of "$(echo "$orow" | jq -r '.sessionId // empty')") why=''
       if [ "${ctx:-0}" -ge "$(orc_ctx_max)" ]; then why="its context is $((ctx / 1000))k tokens: the next wake starts it fresh"
+      elif [ "$(echo "$r" | jq .closable)" = true ] && [ $((now - $(echo "$r" | jq .closableAt))) -ge 300 ]; then why='every task is complete and accepted, and it has not closed: the next wake asks it to close'
       elif kill -0 "$(cat "$dir/.swarm/orc-watch" 2>/dev/null || echo x)" 2>/dev/null || [ "$(echo "$r" | jq '(.unseen | length) + (.stuck | length)')" -eq 0 ]; then
         jq -c 'del(.deaf)' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
       elif [ "$(jq -r '.deaf // 0' "$st")" = 0 ]; then jq -c --argjson t "$now" '.deaf = $t' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
@@ -467,8 +486,10 @@ supervise_tick() {
     [ "$(echo "$r" | jq .orcLast)" -le "$w" ] || tries=0          # ORC-01 has logged since the last wake: it answers
     [ "$(echo "$r" | jq .last)" -le "$w" ] || beats=0              # someone has logged: not idle
     why=''
-    # Unseen replies wake it 2 minutes apart (a woken ORC-01 runs about that long), stuck workers 15 minutes apart.
-    if { [ "$(echo "$r" | jq '.unseen | length')" -gt 0 ] && [ $((now - w)) -ge 120 ]; } || { [ "$(echo "$r" | jq '.stuck | length')" -gt 0 ] && [ $((now - w)) -ge 900 ]; }; then
+    # Unseen replies wake it 2 minutes apart (a woken ORC-01 runs about that long), stuck workers 15 minutes apart, and a
+    # finished project, every task complete and accepted, 5 minutes apart until ORC-01 closes it.
+    if [ "$(echo "$r" | jq .closable)" = true ] && [ $((now - w)) -ge 300 ] && [ "$tries" -lt 3 ]; then why=close tries=$((tries + 1))
+    elif { [ "$(echo "$r" | jq '.unseen | length')" -gt 0 ] && [ $((now - w)) -ge 120 ]; } || { [ "$(echo "$r" | jq '.stuck | length')" -gt 0 ] && [ $((now - w)) -ge 900 ]; }; then
       if [ "$tries" -ge 3 ]; then
         [ "$tries" -gt 3 ] || notify "Swarm $p: ORC-01 does not respond" "Woken 3 times, nothing logged. Open it: claude attach $p-ORC-01"
         tries=4
@@ -484,13 +505,14 @@ supervise_tick() {
       if [ $why = unseen ]; then msg="The swarm guard woke you: your session had ended, and these came in after your last turn:
 $(echo "$r" | jq -r '.unseen[-12:][] | "- " + .')
 Act on them, then go on with the plan.$(echo "$r" | jq -r 'if any(.unseen[]; test(" user_message msg-")) then "\nAnswer each user_message in the chat: swarm chat msg-<n> \"<reply>\"" else "" end')$(echo "$r" | jq -r 'if (.stuck | length) > 0 then "\nThese workers look stuck:\n" + (.stuck | map("- " + .) | join("\n")) else "" end')"
+      elif [ $why = close ]; then msg="The swarm guard woke you: every task is complete and the last acceptance is ACCEPT, so the project is done. Close it now (<method> step 7): the delivery summary in tasqx, swarm release for every worker still hired, then log project_close with its data."
       elif [ $why = stuck ]; then msg="The swarm guard woke you: these workers look stuck:
 $(echo "$r" | jq -r '.stuck[] | "- " + .')
 A worker that waits for input needs a person: treat its task as BLOCKED and reassign or escalate. A silent one: check its task in tasqx and the log, then nudge, wake or reassign it, and go on with the plan."
       else msg="The swarm guard woke you: nothing was logged for $hb minutes and no escalation is open. Check ListAgents, tasqx and the tail of .swarm/events.jsonl for stalled workers, nudge or reassign them, and go on with the plan."; fi
       # A refused wake (ORC-01 still runs under another name) starts nothing and logs nothing: no wake happened.
       (cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" wake ORC-01 "$msg") </dev/null >/dev/null 2>&1 &&
-      SWARM_LOG=$log "$kit/bin/swarm-log" swarm wake - "Woke ORC-01: $(case $why in (unseen) echo 'replies came in after its last turn' ;; (stuck) echo "workers look stuck: $(echo "$r" | jq -r '.stuck | join(", ")')" ;; (*) echo "heartbeat after $hb quiet minutes" ;; esac)" "{\"reason\":\"$why\"}" || true
+      SWARM_LOG=$log "$kit/bin/swarm-log" swarm wake - "Woke ORC-01: $(case $why in (unseen) echo 'replies came in after its last turn' ;; (close) echo 'every task is complete and accepted: close the project' ;; (stuck) echo "workers look stuck: $(echo "$r" | jq -r '.stuck | join(", ")')" ;; (*) echo "heartbeat after $hb quiet minutes" ;; esac)" "{\"reason\":\"$why\"}" || true
       echo "wake $p $why"; w=$now
     fi
     jq -c --argjson w "$w" --argjson t "$tries" --argjson b "$beats" '.wake = $w | .tries = $t | .beats = $b' "$st" > "$st.tmp" && mv "$st.tmp" "$st"

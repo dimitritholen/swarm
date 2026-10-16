@@ -1209,3 +1209,40 @@ test('unattended: a worker needs no click for its own ~/.claude/jobs/<id>/tmp, n
   }
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('self-closing: every task complete and ACCEPT wakes ORC-01 to close; after project_close the guard releases everyone and unregisters', () => {
+  const p = supervised('sc', [
+    { ts: iso(60), actor: 'sc-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(50), actor: 'sc-ORC-01', type: 'task_create', task: '1', summary: 'a', data: { title: 'A' } },
+    { ts: iso(50), actor: 'sc-ORC-01', type: 'task_create', task: '2', summary: 'b', data: { title: 'B' } },
+    { ts: iso(30), actor: 'swarm', type: 'task_complete', task: '1', summary: 'done' },
+    { ts: iso(20), actor: 'sc-PRD-01', type: 'reject', summary: 'gap', data: { milestone: 'm1', gaps: ['x'] } },
+    { ts: iso(15), actor: 'sc-ORC-01', type: 'task_complete', task: '2', summary: 'done' },
+    { ts: iso(10), actor: 'sc-ORC-01', type: 'decision', summary: 'gap fixed in #2', data: { why: 'x' } }
+  ]);
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[ "$1" != stop ] || jq --arg i "$2" '[.[] | select(.id != $i)]' "$SWARM_AGENTS" > "$SWARM_AGENTS.t" && mv "$SWARM_AGENTS.t" "$SWARM_AGENTS"\n`);
+  p.state({ wake: Math.floor(Date.now() / 1000) - 3600, beats: 9 });
+  assert.equal(p.tick(), '', 'a REJECT is the last verdict: not done');
+  fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify({ ts: iso(8), actor: 'sc-PRD-01', type: 'accept', task: null, summary: 'ACCEPT', data: { milestone: 'm1' } }) + '\n');
+  assert.equal(p.tick(), 'wake sc close');
+  assert.match(p.calls(), /every task is complete and the last acceptance is ACCEPT[\s\S]*log project_close/);
+  assert.equal(p.tick(), '', 'not again within 5 minutes');
+  // An idle ORC-01 that sits on a finished project for 5 minutes is stopped, so the wake asks it to close.
+  fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'sc-ORC-01', id: 'o1', sessionId: 'sid-sc', status: 'idle' }]));
+  fs.writeFileSync(path.join(p.dir, '.swarm/orc-watch'), String(process.pid));
+  p.state({ wake: Math.floor(Date.now() / 1000) - 400 });
+  assert.equal(p.tick(), 'orc_stop sc\nwake sc close');
+  assert.match(p.log().find((x) => x.type === 'orc_stop').summary, /every task is complete and accepted/);
+  // ORC-01 closes with a worker still hired and its own turn still running: the worker goes, ORC-01 may finish its report.
+  fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify({ ts: iso(0), actor: 'sc-ORC-01', type: 'project_close', task: null, summary: 'shipped', data: {} }) + '\n');
+  fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'sc-ORC-01', id: 'o2', sessionId: 'sid-sc2', status: 'busy' }, { name: 'sc-DEV-01', id: 'd1', sessionId: 'sid-d', status: 'idle' },
+    { name: 'other-DEV-01', id: 'x1', status: 'idle' }]));
+  assert.equal(p.tick(), 'release sc sc-DEV-01');
+  assert.match(p.registry(), /^sc\t/, 'still registered while ORC-01 finishes its turn');
+  fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'sc-ORC-01', id: 'o2', sessionId: 'sid-sc2', status: 'idle' }, { name: 'other-DEV-01', id: 'x1', status: 'idle' }]));
+  assert.equal(p.tick(), 'release sc sc-ORC-01');
+  assert.equal(p.registry(), '', 'unregistered');
+  assert.deepEqual(JSON.parse(fs.readFileSync(p.e.SWARM_AGENTS, 'utf8')).map((a) => a.name), ['other-DEV-01'], 'another project is left alone');
+  assert.doesNotMatch(p.calls(), /stop x1/);
+});
