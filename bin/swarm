@@ -6,6 +6,8 @@ kit=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 # to be in this shell: in Claude Code an ANTHROPIC_API_KEY wins over the login and bills per token. SWARM_API_KEY=1
 # keeps it, for a swarm you mean to run on API billing.
 [ "${SWARM_API_KEY:-}" = 1 ] || unset ANTHROPIC_API_KEY
+# Numbers the kit prints (awk's %.1f) go to jq, which reads 28.6, never a locale's 28,6 (nl_NL broke the recorder).
+export LC_NUMERIC=C
 # A worker runs its commands in its task worktree (.claude/worktrees/task-<id>): every command but the ones that run
 # there on purpose works from the project root, so the prefix, .swarm/ and a resumed session's folder are the project's.
 case ${1:-} in (heavy|pw|worktree) ;; (*) case $PWD in (*/.claude/worktrees/*) cd "${PWD%%/.claude/worktrees/*}" ;; esac ;; esac
