@@ -435,9 +435,10 @@ throttle_step() {
           act=$(jq -cn --arg s "$1" '{kind: "release", session: $s, level: 1}')
           throttle_log "$4" release "Released $1, idle the longest, to give the machine room ($why); swarm wake brings it back with its context" "$(jq -cn --arg s "$1" --arg w "$why" '{action: "release", session: $s, level: "yellow", why: $w}')"
         fi ;;
-      2) # freeze the heaviest build or browser run that is not frozen yet
-        frozen=$(echo "$t" | jq -r '.actions[] | select(.kind == "freeze") | .slot')
-        g=$(slot_groups | while IFS=$(printf '\t') read -r sl mb pids; do echo "$frozen" | grep -qx "$sl" || printf '%s\t%s\t%s\n' "$sl" "$mb" "$pids"; done | sort -t"$(printf '\t')" -k2 -rn | head -1)
+      2) # freeze the heaviest build or browser run that is not frozen yet, if it holds enough memory to matter: a 28 MB
+         # run frozen live relieved nothing and only stopped the swarm; without one, red pauses a whole worker instead
+        frozen=$(echo "$t" | jq -r '.actions[] | select(.kind == "freeze") | .slot') fmin=${SWARM_FREEZE_MIN_MB:-150}
+        g=$(slot_groups | while IFS=$(printf '\t') read -r sl mb pids; do echo "$frozen" | grep -qx "$sl" || [ "$mb" -lt "$fmin" ] || printf '%s\t%s\t%s\n' "$sl" "$mb" "$pids"; done | sort -t"$(printf '\t')" -k2 -rn | head -1)
         if [ -n "$g" ]; then sl=$(echo "$g" | cut -f1) mb=$(echo "$g" | cut -f2) pids=$(echo "$g" | cut -f3)
           for q in $pids; do for r in $(proc_tree "$q"); do kill -STOP "$r" 2>/dev/null || true; done; done
           act=$(jq -cn --arg sl "$sl" --arg p "$pids" '{kind: "freeze", slot: $sl, pids: ($p | split(" ") | map(select(. != "") | tonumber)), level: 2}')

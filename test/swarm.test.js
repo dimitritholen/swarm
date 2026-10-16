@@ -770,7 +770,7 @@ test('stepped response: yellow releases the longest-idle worker, orange freezes 
   const kids = ['orc', 'dev', 'qa', 'fed'].map(() => spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' }));
   const p = supervised('tt', [{ ts: iso(30), actor: 'tt-ORC-01', type: 'project_start', summary: 'go' }, { ts: iso(20), actor: 'tt-DEV-01', type: 'delivered', task: '1', summary: 'done' }],
     { live: [['ORC-01', 0, 'busy'], ['DEV-01', 1, 'idle'], ['QA-01', 2, 'busy'], ['FED-01', 3, 'busy']].map(([r, i, st]) => ({ name: 'tt-' + r, id: 'i' + i, pid: kids[i].pid, sessionId: 's' + i, state: 'working', status: st, startedAt: i + 1 })) });
-  const e = Object.assign({}, p.e, { SWARM_HW: '8 8' }), cfgDir = path.join(p.cfg, 'swarm');
+  const e = Object.assign({}, p.e, { SWARM_HW: '8 8', SWARM_FREEZE_MIN_MB: '0' }), cfgDir = path.join(p.cfg, 'swarm');
   const rec = (swapRate, load, lvl) => fs.writeFileSync(path.join(cfgDir, 'resources.jsonl'), Array.from({ length: 13 }, (_, i) => JSON.stringify({ ts: new Date(Date.now() - (60 - i * 5) * 1000).toISOString().replace(/\.\d+Z$/, 'Z'), lvl: lvl || 2, swapRate, swapMB: 6000, load, cpus: 8, free: 30 })).join('\n') + '\n');
   const tf = path.join(cfgDir, 'throttle.json');
   const step = () => { if (fs.existsSync(tf)) { const t = JSON.parse(fs.readFileSync(tf, 'utf8')); t.changed -= 40; fs.writeFileSync(tf, JSON.stringify(t)); } return run(['guard', 'throttle'], { cwd: p.dir, env: e }).stdout.trim(); };
@@ -869,4 +869,17 @@ test('swarm wake says when a session carries a large context; swarm verify notes
   fs.writeFileSync(path.join(tdir, 'sid-dev.jsonl'), line(30000));
   assert.doesNotMatch(run(['wake', 'DEV-01', 'rework'], { cwd: p.dir, env: e }).stderr, /carries/);
   assert.match(p.calls(), /--bg --resume sid-dev rework/);
+});
+
+test('stepped response: a build too small to matter is not frozen', async () => {
+  const p = supervised('ts', [{ ts: iso(30), actor: 'ts-ORC-01', type: 'project_start', summary: 'go' }], { live: [] });
+  const e = Object.assign({}, p.e, { SWARM_HW: '8 8' }), cfgDir = path.join(p.cfg, 'swarm');
+  fs.writeFileSync(path.join(cfgDir, 'resources.jsonl'), Array.from({ length: 13 }, (_, i) => JSON.stringify({ ts: new Date(Date.now() - (60 - i * 5) * 1000).toISOString().replace(/\.\d+Z$/, 'Z'), lvl: 2, swapRate: 1500, swapMB: 6000, load: 3, cpus: 8, free: 30 })).join('\n') + '\n');
+  fs.writeFileSync(path.join(cfgDir, 'throttle.json'), JSON.stringify({ level: 1, changed: 0, actions: [] }));
+  const build = spawn(swarm, ['heavy', 'sh', '-c', 'sleep 30 & wait'], { env: e, stdio: 'ignore' });
+  await new Promise((ok) => setTimeout(ok, 800));
+  try {
+    assert.equal(run(['guard', 'throttle'], { cwd: p.dir, env: e }).stdout.trim(), 'throttle 2', 'orange, but nothing worth freezing');
+    assert.notEqual(state(build.pid), 'T');
+  } finally { const sub = spawnSync('pgrep', ['-P', String(build.pid)], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean); [...sub.map(Number), build.pid].forEach((q) => { try { process.kill(q, 'SIGKILL'); } catch (x) {} }); }
 });
