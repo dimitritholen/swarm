@@ -271,6 +271,8 @@ supervise_tick() {
     fi
     # A task that passed review, passed its test when one was assigned, and is merged is done: complete it in tasqx and
     # log task_complete now, so it does not wait for ORC-01's next turn. ORC-01 still completes what is never merged.
+    # The workers that look stuck, for ORC-01's inbox watcher (plugins/swarm-hooks): written only when it changes.
+    sl=$(echo "$r" | jq -r '.stuck[]'); [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"
     for t in $(echo "$r" | jq -c '.ready[]'); do
       id=$(echo "$t" | jq -r .task)
       tasqx done "$id" >/dev/null 2>&1 || continue

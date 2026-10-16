@@ -631,3 +631,53 @@ test('resource recorder: reads pressure, not free percent, on macOS and Linux, a
   fs.writeFileSync(file, (JSON.stringify({ pad: 'x'.repeat(1000) }) + '\n').repeat(4100)); rec({ SWARM_SENSE: f2 });
   assert.ok(fs.statSync(file).size < 2200000);
 });
+
+test('swarm-hooks: a command that needs the user\'s consent is asked, so it reaches the dashboard; ordinary commands are not', () => {
+  const root = path.join(tmp(), 'proj');
+  const pre = (command) => {
+    const r = spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], {
+      input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: root }), encoding: 'utf8',
+      env: Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: root, SWARM_SESSION: 'p-TST-01' }) });
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
+  };
+  for (const c of [`osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'`,
+    'defaults write -g AppleInterfaceStyle Dark', 'brew install ffmpeg', 'npm install -g serve', 'cd x && pip install --user rich',
+    'killall Dock', 'cargo install tauri-cli']) {
+    const o = pre(c);
+    assert.ok(o && o.permissionDecision === 'ask', 'asked: ' + c);
+    assert.match(o.permissionDecisionReason, /the user decides, on the swarm dashboard/);
+  }
+  for (const c of ['npm install', 'npm run build', 'cargo build --release', 'osascript -e \'display notification "hi"\'', 'brew list', 'defaults read -g AppleInterfaceStyle', 'pip install -r requirements.txt'])
+    assert.equal(pre(c), null, 'not asked: ' + c);
+});
+
+test('ORC-01 inbox watcher: wakes an idle ORC-01 on what it must act on, stands down when it acts itself, beats when quiet', async () => {
+  const p = supervised('iw', [{ ts: iso(5), actor: 'iw-ORC-01', type: 'project_start', summary: 'go' }]);
+  const tr = path.join(tmp(), 'transcript.jsonl'); fs.writeFileSync(tr, '{}\n');
+  const watch = (who, max) => new Promise((done) => {
+    const c = spawn('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh'), 'watch'], { env: Object.assign({}, p.e, {
+      CLAUDE_PROJECT_DIR: p.dir, SWARM_SESSION: who, SWARM_WATCH_MAX: String(max), SWARM_WATCH_STEP: '1', SWARM_WATCH_SETTLE: '0' }) });
+    let err = ''; c.stderr.on('data', (b) => { err += b; }); c.on('close', (code) => done({ code, err }));
+    c.stdin.end(JSON.stringify({ hook_event_name: 'Stop', transcript_path: tr }));
+  });
+  const add = (e) => fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify(Object.assign({ ts: iso(0), task: null, data: {} }, e)) + '\n');
+  const later = (ms, f) => setTimeout(f, ms);
+  assert.deepEqual(await watch('iw-DEV-01', 5), { code: 0, err: '' }, 'only ORC-01 has an inbox');
+  // Your answer lands: woken with it.
+  let w = watch('iw-ORC-01', 20); later(1500, () => add({ actor: 'swarm', type: 'answer', summary: 'You answered esc-1', data: { resolves: 'esc-1', answer: 'Approve' } }));
+  let r = await w; assert.equal(r.code, 2); assert.match(r.err, /swarm answer: Approve/);
+  // A worker that only printed its reply, and a stuck worker from the guard.
+  w = watch('iw-ORC-01', 20); later(1500, () => fs.writeFileSync(path.join(p.dir, '.swarm/stuck'), 'iw-TST-01 waits for input\n'));
+  r = await w; assert.equal(r.code, 2); assert.match(r.err, /look stuck[\s\S]*iw-TST-01 waits for input/);
+  // ORC-01 takes a turn of its own: the watcher stands down, no double wake.
+  w = watch('iw-ORC-01', 20); later(1500, () => { fs.appendFileSync(tr, '{"type":"user","message":"turn 2"}\n'); add({ actor: 'iw-QA-01', type: 'review_pass', task: '3', summary: 'PASS' }); });
+  r = await w; assert.equal(r.code, 0);
+  // A newer watcher takes over from an older one.
+  const old = watch('iw-ORC-01', 20); await new Promise((ok) => setTimeout(ok, 1200)); const young = watch('iw-ORC-01', 3);
+  assert.equal((await old).code, 0); r = await young;
+  // Quiet: a heartbeat.
+  assert.equal(r.code, 2); assert.match(r.err, /quiet minutes/);
+  // A closed project: no wake.
+  w = watch('iw-ORC-01', 20); later(1500, () => add({ actor: 'iw-ORC-01', type: 'project_close', summary: 'done' }));
+  assert.equal((await w).code, 0);
+});

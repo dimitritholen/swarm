@@ -12,6 +12,7 @@
 # swarm session) the hook does nothing.
 in=$(cat)
 [ -n "${SWARM_SESSION:-}" ] || exit 0
+event=$(printf '%s' "$in" | jq -r '.hook_event_name // ""'); [ "${1:-}" != watch ] || event=Watch
 root=${CLAUDE_PROJECT_DIR:-$PWD}
 log=$root/.swarm/events.jsonl
 swarm_log=$(dirname "$0")/../../../bin/swarm-log
@@ -23,13 +24,24 @@ inside() { case ${1#/private} in "${root#/private}"|"${root#/private}"/*|/tmp/*|
 # folder does not exist (then there is nothing to remove there).
 resolve() { case $2 in ('~'*) p=$HOME${2#'~'} ;; ('$HOME'*) p=$HOME${2#'$HOME'} ;; (/*) p=$2 ;; (*) p=$1/$2 ;; esac
   if [ -d "$p" ]; then (cd "$p" && pwd -P); else d=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) && echo "$d/$(basename "$p")"; fi; }
-case $(printf '%s' "$in" | jq -r '.hook_event_name // ""') in
+case $event in
   PreToolUse)
     case $(printf '%s' "$in" | jq -r '.tool_name // ""') in
       Bash)
         cmd=$(printf '%s' "$in" | jq -r '.tool_input.command // ""') s='(^|[;&|(`[:space:]])'
         ! printf '%s' "$cmd" | grep -qE "${s}git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+push([[:space:]]|\$)" || deny "git push is outward-facing"
         ! printf '%s' "$cmd" | grep -qE "${s}sudo[[:space:]]" || deny "sudo is not for a swarm session"
+        # What needs the user's own consent (a system setting, software installed for the whole machine) is not refused
+        # and not asked in chat: Claude Code is told to ask, so the request reaches the dashboard's Approve and Deny
+        # (PermissionRequest below), and an approval is the permission system's, which no message can forge.
+        why=$(printf '%s' "$cmd" | awk -v s="$s" '
+          $0 ~ s"osascript" && /System Events|appearance|dark mode|AppleInterfaceStyle/ { print "changes a macOS system setting"; exit }
+          $0 ~ s"(defaults[[:space:]]+(write|delete)|tccutil|launchctl|networksetup|pmset|scutil|systemsetup)([[:space:]]|$)" { print "changes a system setting"; exit }
+          $0 ~ s"killall[[:space:]]+(Dock|Finder|SystemUIServer|ControlCenter)" { print "restarts a part of the desktop"; exit }
+          $0 ~ s"(brew[[:space:]]+(install|uninstall|upgrade|reinstall|tap)|cargo[[:space:]]+install|gem[[:space:]]+install|pipx[[:space:]]+install)([[:space:]]|$)" { print "installs software for the whole machine"; exit }
+          $0 ~ s"(npm|pnpm|yarn)[[:space:]].*(-g|--global)([[:space:]]|$)" || $0 ~ s"pip3?[[:space:]]+install[[:space:]].*--user" { print "installs software for the whole machine"; exit }')
+        [ -z "$why" ] || { jq -cn --arg r "This $why: the user decides, on the swarm dashboard." \
+          '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'; exit 0; }
         if printf '%s' "$cmd" | grep -qE "${s}rm[[:space:]]+(-[a-zA-Z]*[rR]|--recursive)"; then
           # Every path word, from the folder the command is in at that point (a cd moves it), must be in the project.
           cwd=$(printf '%s' "$in" | jq -r '.cwd // empty'); cwd=${cwd:-$root} prev=''; set -f
@@ -67,6 +79,39 @@ case $(printf '%s' "$in" | jq -r '.hook_event_name // ""') in
       *) closed "Nobody answered on the dashboard: the session's own prompt is left" ;;
     esac
     rm -f "$asks/$ask.answer" "$asks/$ask.pending" ;;
+  Watch)
+    # ORC-01's inbox (an async Stop hook with asyncRewake, see hooks.json). An idle ORC-01 hears a worker's SendMessage
+    # but nothing else: not your answer from the dashboard, not a reply a worker only printed, not a worker stuck on a
+    # dialog, not a task the guard completed. This watcher wakes it the moment one lands in the log, or after
+    # SWARM_WATCH_MAX seconds (default 1200) of quiet with a heartbeat to look for stalled workers. Exit 2 is the wake.
+    # It stands down when ORC-01 starts a turn of its own (its transcript changes), when a newer watcher takes over,
+    # and when the project closes or stops.
+    case $SWARM_SESSION in (*-ORC-01) ;; (*) exit 0 ;; esac
+    [ -f "$log" ] || exit 0
+    me=$root/.swarm/orc-watch; echo $$ > "$me"
+    tr=$(printf '%s' "$in" | jq -r '.transcript_path // ""'); seen=$(wc -l < "$log") stuck0=$(cat "$root/.swarm/stuck" 2>/dev/null)
+    # A turn of its own shows as a new user entry in its transcript (a prompt, a message, a tool result); Claude Code
+    # still writes the end of this turn after the hook starts, so the count is taken once that has settled.
+    turns() { grep -c '"type":"user"' "$tr" 2>/dev/null || echo 0; }
+    sleep "${SWARM_WATCH_SETTLE:-4}"; t0=$(turns) i=0 max=${SWARM_WATCH_MAX:-1200} step=${SWARM_WATCH_STEP:-3}
+    while [ $i -lt "$max" ]; do
+      sleep "$step"; i=$((i + step))
+      [ "$(cat "$me" 2>/dev/null)" = $$ ] || exit 0
+      [ -z "$tr" ] || [ "$(turns)" = "$t0" ] || exit 0
+      tail -n +"$((seen + 1))" "$log" | grep -qE '"type":"(project_close|stop)"' && exit 0
+      new=$(tail -n +"$((seen + 1))" "$log" | jq -r --arg orc "$SWARM_SESSION" 'select(.actor != $orc and (.type | IN("reply", "waiting", "answer", "permit", "blocked", "delivered", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "task_complete")))
+        | "- \(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"' 2>/dev/null | tail -n 15)
+      stuck=$(cat "$root/.swarm/stuck" 2>/dev/null)
+      if [ -n "$new" ] || { [ -n "$stuck" ] && [ "$stuck" != "$stuck0" ]; }; then
+        { echo "The swarm kit woke you: these came in while you were idle."
+          [ -z "$new" ] || echo "$new"
+          [ -z "$stuck" ] || [ "$stuck" = "$stuck0" ] || printf 'Workers that look stuck (waiting for input, or silent 15 minutes):\n%s\n' "$stuck"
+          echo "Act on what is new (you may already have a SendMessage with the same reply), then go on with the plan."; } >&2
+        exit 2
+      fi
+    done
+    echo "The swarm kit woke you: $((max / 60)) quiet minutes. Check ListAgents, tasqx and the tail of .swarm/events.jsonl for stalled workers, nudge, wake or reassign them, and go on with the plan." >&2
+    exit 2 ;;
   Notification)
     [ -f "$log" ] || exit 0
     ! grep -qsx "$SWARM_SESSION" "$root"/.swarm/asks/*.pending || exit 0
