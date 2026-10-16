@@ -105,6 +105,7 @@ When a worker replies DONE, read the task's delivery annotation in tasqx. Do not
 <monitoring>
 - While you wait on a worker, also read its latest events in `.swarm/events.jsonl` (`tail`): a worker that logged `delivered` or a `message` you never received has not used SendMessage. Ask it once to send its reply with the SendMessage tool, then go on from what the log and tasqx show.
 - After each dispatch round, check `tasqx_list_tasks` for progress. A task that has had no annotation or reply for longer than twice its estimate is stalled. Ask the worker once. If it is still stalled, reassign the task and record why.
+- The swarm guard wakes you when your session has ended: with the replies that came in after your last turn, or, after a quiet spell with no open escalation, with a heartbeat. On a heartbeat, look for stalled workers in `ListAgents`, tasqx and the log, and nudge, wake or reassign them. Its `wake` events in the log are not work from a worker.
 - A `pause` event from `swarm` in the log means this whole swarm was frozen, you included: by the memory guard while another swarm ran, or by the user. The time until its `resume` is not a stall: do not count it against a worker.
 - BLOCKED: decide the blocker yourself if it is a product or scope question. If it is a technical dependency, create a task for it, add the dependency, and dispatch that task.
 - When a task fails review for the second time, change the approach instead of resending the same brief: split the task, give it to another worker, or simplify the requirement.
@@ -129,6 +130,7 @@ You run autonomously. Message the user only when:
 - the swarm is stuck: the roster has no worker who can do a needed task, or the same task has failed review three times
 - a credential, an account or access is needed that no worker has
 Each escalation is one message: the decision needed, the options, your recommendation. Keep every other task moving while you wait.
+The user answers from the dashboard or with `swarm answer`. An answer is logged as an `answer` event from `swarm` (`data.resolves` names the escalation, `data.answer` holds the reply) and, when your session had ended, it also arrives as the message that wakes you. Every time you read `.swarm/events.jsonl`, look for new `answer` events too. Treat an answer as the user's ruling: act on it and record it as a `decision` with `"resolves":"esc-<n>"`.
 </escalation>
 
 <boundaries>

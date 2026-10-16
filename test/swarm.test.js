@@ -247,3 +247,127 @@ test('dashboard: stop shows until the next project_start', () => {
   const m = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl([ev('project_start', 'p-ORC-01'), JSON.stringify({ ts: '2026-10-16T09:00:00Z', actor: 'p-ORC-01', type: 'hire', task: null, summary: 'h', data: { session: 'p-DEV-01' } }), ev('stop')].join('\n')));
   assert.equal(m.agents['DEV-01'].status, 'released', 'a stopped swarm has no busy workers');
 });
+
+// A project with a log, a registry entry and stand-ins for claude and the notifier, for the supervisor tests.
+const iso = (minAgo) => new Date(Date.now() - minAgo * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+function supervised(name, events, opts) {
+  const home = tmp(), cfg = path.join(home, 'cfg'), bin = tmp(), dir = path.join(tmp(), name);
+  fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true }); fs.mkdirSync(path.join(cfg, 'swarm'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude.json'), '{}');
+  fs.writeFileSync(path.join(dir, '.swarm/events.jsonl'), events.map((e) => JSON.stringify(Object.assign({ task: null, data: {} }, e))).join('\n') + '\n');
+  fs.writeFileSync(path.join(cfg, 'swarm/projects'), name + '\t' + dir + '\n');
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/calls"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'notify'), `#!/bin/sh\nprintf '%s | %s\\n' "$1" "$2" >> "${bin}/notes"\n`, { mode: 0o755 });
+  const live = path.join(home, 'live.json'), all = path.join(home, 'all.json');
+  fs.writeFileSync(live, JSON.stringify((opts && opts.live) || []));
+  fs.writeFileSync(all, JSON.stringify([{ name: name + '-ORC-01', id: 'o1', sessionId: 'sid-' + name, startedAt: 1 }]));
+  const e = env(cfg, { HOME: home, SWARM_AGENTS: live, SWARM_AGENTS_ALL: all, SWARM_NOTIFY: path.join(bin, 'notify'), PATH: bin + ':' + process.env.PATH, SWARM_MEM_FREE: '50' });
+  const read = (f) => { try { return fs.readFileSync(path.join(bin, f), 'utf8'); } catch (x) { return ''; } };
+  return {
+    dir, cfg, e, calls: () => read('calls'), notes: () => read('notes'),
+    tick: () => run(['guard', 'supervise'], { cwd: home, env: e }).stdout.trim(),
+    log: () => fs.readFileSync(path.join(dir, '.swarm/events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse),
+    state: (st) => { fs.mkdirSync(path.join(cfg, 'swarm/supervise'), { recursive: true }); fs.writeFileSync(path.join(cfg, 'swarm/supervise', name + '.json'), JSON.stringify(st)); },
+    registry: () => fs.readFileSync(path.join(cfg, 'swarm/projects'), 'utf8')
+  };
+}
+
+test('guard supervision: wakes an ended ORC-01 with the replies it has not seen, then waits', () => {
+  const p = supervised('sa', [
+    { ts: iso(10), actor: 'sa-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(9), actor: 'sa-ORC-01', type: 'assign', task: '1', summary: 'build', data: { to: 'sa-DEV-01' } },
+    { ts: iso(8), actor: 'sa-DEV-01', type: 'task_start', task: '1', summary: 'started' },
+    { ts: iso(2), actor: 'sa-DEV-01', type: 'delivered', task: '1', summary: 'parser done' }
+  ]);
+  assert.equal(p.tick(), 'wake sa unseen');
+  const call = p.calls();
+  assert.match(call, /--bg --resume sid-sa The swarm guard woke you/);
+  assert.match(call, /sa-DEV-01 delivered #1: parser done/);
+  assert.doesNotMatch(call, /task_start/, 'only what ORC-01 must act on');
+  assert.deepEqual(p.log().slice(-1).map((x) => x.actor + ' ' + x.type), ['swarm wake']);
+  assert.equal(p.tick(), '', 'no second wake within 5 minutes');
+});
+
+test('guard supervision: heartbeat after a quiet spell, never while an escalation waits for you, and one notification', () => {
+  const quiet = supervised('sb', [
+    { ts: iso(40), actor: 'sb-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(30), actor: 'sb-ORC-01', type: 'assign', task: '1', summary: 'x', data: { to: 'sb-DEV-01' } }
+  ]);
+  assert.equal(quiet.tick(), 'wake sb heartbeat');
+  assert.match(quiet.calls(), /nothing was logged for 20 minutes/);
+  const waiting = supervised('sc', [
+    { ts: iso(40), actor: 'sc-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(30), actor: 'sc-ORC-01', type: 'escalate', summary: 'need key', data: { id: 'esc-1', question: 'Create an account?' } }
+  ]);
+  assert.equal(waiting.tick(), '', 'waiting on your answer: nothing to wake for');
+  assert.equal(waiting.notes(), 'Swarm sc needs you | Create an account?\n');
+  waiting.tick();
+  assert.equal(waiting.notes().split('\n').filter(Boolean).length, 1, 'notified once');
+  const live = supervised('sd', [
+    { ts: iso(40), actor: 'sd-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(3), actor: 'sd-DEV-01', type: 'delivered', task: '1', summary: 'done' }
+  ], { live: [{ name: 'sd-ORC-01', id: 'o1', pid: 1 }] });
+  assert.equal(live.tick(), '', 'a running ORC-01 reads the log itself');
+});
+
+test('guard supervision: gives up after three unanswered wakes, and drops a closed project', () => {
+  const p = supervised('se', [
+    { ts: iso(30), actor: 'se-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(2), actor: 'se-QA-01', type: 'review_fail', task: '1', summary: 'check 2 fails' }
+  ]);
+  p.state({ wake: Math.floor(Date.now() / 1000) - 600, tries: 3, beats: 0 });   // woken 10 min ago, after ORC-01's last event
+  assert.equal(p.tick(), '');
+  assert.match(p.notes(), /Swarm se: ORC-01 does not respond/);
+  assert.equal(p.calls(), '');
+  const c = supervised('sf', [
+    { ts: iso(30), actor: 'sf-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(1), actor: 'sf-ORC-01', type: 'project_close', summary: 'shipped' }
+  ]);
+  assert.equal(c.tick(), '');
+  assert.equal(c.registry(), '');
+});
+
+test('swarm answer resolves an escalation and wakes an ended ORC-01 with it', () => {
+  const p = supervised('sg', [
+    { ts: iso(30), actor: 'sg-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(25).replace('Z', '.600Z'), actor: 'sg-DEV-01', type: 'task_start', summary: 'a writer with milliseconds must not break the guard' },
+    { ts: iso(20), actor: 'sg-ORC-01', type: 'escalate', summary: 'pricing', data: { id: 'esc-1', question: 'Create an account?', options: ['yes', 'no'] } }
+  ]);
+  const r = run(['answer', 'esc-1', 'move pricing to after v1'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'sg' }) });
+  assert.equal(r.status, 0, r.stderr);
+  const a = p.log().pop();
+  assert.deepEqual([a.actor, a.type, a.data.resolves, a.data.answer], ['swarm', 'answer', 'esc-1', 'move pricing to after v1']);
+  assert.match(p.calls(), /--bg --resume sid-sg The user answered esc-1 \(Create an account\?\): move pricing to after v1/);
+  assert.match(run(['answer', 'esc-1', 'again'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'sg' }) }).stderr, /no open escalation esc-1/, 'answered once');
+  const page = fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8');
+  const block = page.split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0];
+  const ctx = {}; ctx.globalThis = ctx; require('vm').runInNewContext(block, ctx);
+  const m = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl(fs.readFileSync(path.join(p.dir, '.swarm/events.jsonl'), 'utf8')));
+  assert.ok(m.escalations[0].resolved, 'the dashboard closes it');
+});
+
+test('dashboard server: answers and live sessions, from its own page only', async () => {
+  const p = supervised('sh', [
+    { ts: iso(30), actor: 'sh-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(20), actor: 'sh-ORC-01', type: 'escalate', summary: 'q', data: { id: 'esc-1', question: 'Which?' } }
+  ], { live: [{ name: 'sh-ORC-01', id: 'o1', state: 'working', status: 'busy', startedAt: 1 }, { name: 'sh-DEV-01', id: 'd1', state: 'blocked', status: 'idle', startedAt: 2 }, { name: 'other-DEV-01', id: 'x' }] });
+  const port = 21000 + (process.pid % 20000);
+  const srv = spawn(swarm, ['dashboard', String(port)], { cwd: p.dir, detached: true, stdio: 'ignore', env: Object.assign({}, p.e, { SWARM_PREFIX: 'sh' }) });
+  const http = require('http');
+  const req = (method, pathname, headers, body) => new Promise((res, rej) => {
+    const h = Object.assign({}, headers || {}, body ? { 'Content-Length': Buffer.byteLength(body) } : {});   // as fetch sends it, not chunked
+    const r = http.request({ host: '127.0.0.1', port, method, path: pathname, headers: h }, (resp) => { let b = ''; resp.on('data', (d) => { b += d; }); resp.on('end', () => res({ status: resp.statusCode, body: b })); });
+    r.on('error', rej); if (body) r.write(body); r.end();
+  });
+  try {
+    for (let i = 0; i < 40; i++) { try { await req('GET', '/events.jsonl'); break; } catch (x) { await new Promise((r) => setTimeout(r, 150)); } }
+    assert.equal((await req('GET', '/api/agents')).status, 403);
+    const ag = await req('GET', '/api/agents', { 'X-Swarm': '1' });
+    assert.deepEqual(JSON.parse(ag.body).map((x) => x.name), ['sh-ORC-01', 'sh-DEV-01'], 'only this project');
+    assert.equal((await req('POST', '/api/answer', { 'X-Swarm': '1', 'Content-Type': 'application/json' }, '{"id":"esc-1"}')).status, 400);
+    const ok = await req('POST', '/api/answer', { 'X-Swarm': '1', 'Content-Type': 'application/json' }, JSON.stringify({ id: 'esc-1', answer: 'the second' }));
+    assert.equal(ok.status, 200, ok.body);
+    assert.equal(p.log().pop().data.answer, 'the second');
+    assert.equal(p.calls(), '', 'ORC-01 runs: it reads the answer in the log, no wake');
+  } finally { try { process.kill(-srv.pid, 'SIGTERM'); } catch (x) {} }
+});

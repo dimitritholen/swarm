@@ -127,7 +127,7 @@ details>summary:hover{color:var(--accent)}
     <div style="display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted)">
       <span class="nw" style="display: inline-flex; align-items: center; gap: 8px">
         <span class="{{liveCls}}" style="width: 8px; height: 8px; border-radius: 50%; background: {{liveColor}}"></span>
-        <span style="color: var(--ink); font-weight: 500">{{liveLabel}}</span>
+        <span title="{{liveTitle}}" style="color: var(--ink); font-weight: 500">{{liveLabel}}</span>
         <span style="font-family: var(--mono)">last event {{lastEventTime}}</span>
       </span>
       <span style="width: 1px; height: 14px; background: var(--line)"></span>
@@ -239,13 +239,23 @@ details>summary:hover{color:var(--accent)}
         <span style="font-size: 12.5px; color: var(--muted)">{{esc.question}} <span style="color: var(--ink)">Recommendation: {{esc.recommendation}}</span></span>
       </span>
       <span style="display: flex; flex-wrap: wrap; gap: 6px">
-        <template data-k="for" list="{{esc.options}}" as="o"><span class="nw" style="font-size: 12px; padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line-strong); color: var(--muted)">{{o}}</span></template>
+        <template data-k="if" value="{{esc.canAnswer}}">
+          <template data-k="for" list="{{esc.optionBtns}}" as="o"><button class="ghost" onClick="{{o.pick}}" disabled="{{esc.busy}}" title="Answer ORC-01 with this option" style="font-size: 12px; padding: 4px 10px; border-radius: 7px; border-color: var(--line-strong); color: var(--ink)">{{o.text}}</button></template>
+          <form onSubmit="{{esc.submit}}" style="display: inline-flex; gap: 6px">
+            <input aria-label="Your own answer to ORC-01" placeholder="Or answer in your own words" value="{{esc.text}}" onInput="{{esc.onText}}" style="width: 220px; height: 30px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font: inherit; font-size: 12.5px">
+            <button class="ghost" type="submit" disabled="{{esc.sendOff}}" style="font-size: 12px; padding: 4px 10px; border-radius: 7px; border-color: var(--line-strong)">Send</button>
+          </form>
+        </template>
+        <template data-k="if" value="{{esc.readOnly}}">
+          <template data-k="for" list="{{esc.options}}" as="o"><span class="nw" style="font-size: 12px; padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line-strong); color: var(--muted)">{{o}}</span></template>
+        </template>
       </span>
       <template data-k="if" value="{{esc.hasTask}}">
         <button class="lnk" onClick="{{esc.openTask}}" style="font-size: 12.5px; font-weight: 600; min-height: 32px">#{{esc.task}}</button>
       </template>
       <template data-k="if" value="{{esc.hasMore}}"><span class="nw" style="font-family: var(--mono); font-size: 12px; color: var(--faint)">{{esc.more}}</span></template>
-      <span class="nw" style="font-size: 12px; color: var(--faint)">Reply to ORC-01 in its session</span>
+      <template data-k="if" value="{{esc.readOnly}}"><span class="nw" style="font-size: 12px; color: var(--faint)">Reply to ORC-01 in its session</span></template>
+      <template data-k="if" value="{{esc.hasError}}"><span role="alert" style="font-size: 12px; color: var(--danger)">{{esc.error}}</span></template>
       <button class="ghost" onClick="{{hideEsc}}" aria-label="Hide this notice until the next escalation" style="width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
       </button>
@@ -260,8 +270,8 @@ details>summary:hover{color:var(--accent)}
     </div>
     <div class="scroll" style="flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 3px 3px 5px">
       <template data-k="for" list="{{rail}}" as="ag">
-        <button class="av" aria-pressed="{{ag.pressed}}" onClick="{{ag.pick}}" aria-label="{{ag.label}}" title="{{ag.label}}" style="flex: 0 0 auto; position: relative">
-          <span style="width: 38px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: -0.02em; background: var(--ag-{{ag.key}}-bg); color: var(--ag-{{ag.key}})">{{ag.mono}}</span>
+        <button class="av" aria-pressed="{{ag.pressed}}" onClick="{{ag.pick}}" aria-label="{{ag.label}}" title="{{ag.label}}" style="flex: 0 0 auto; position: relative; opacity: {{ag.railOpacity}}">
+          <span style="box-shadow: {{ag.ring}}; width: 38px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: -0.02em; background: var(--ag-{{ag.key}}-bg); color: var(--ag-{{ag.key}})">{{ag.mono}}</span>
           <span class="{{ag.dotCls}}" style="position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--bg); background: {{ag.dot}}"></span>
         </button>
       </template>
@@ -1016,6 +1026,7 @@ const Component = {
           decisions.push(e); if (t) t.decisions.push(e);
           if (d.resolves) escalations.forEach((x) => { if (x.id === d.resolves) x.resolved = e; });
           break;
+        case 'answer': if (d.resolves) escalations.forEach((x) => { if (x.id === d.resolves) x.resolved = e; }); break;
         case 'escalate': { const x = { id: d.id || e.ts, e: e, resolved: null }; escalations.push(x); if (t) t.escalations.push(x); break; }
         case 'advice_request': advice.push({ req: e, to: shortId(d.to), ans: null }); if (d.to) agent(d.to, e.ts).pending = 'advice'; break;
         case 'advice': { const who = shortId(e.actor); const open = advice.filter((a) => a.to === who && !a.ans).pop(); if (open) open.ans = e; else advice.push({ req: null, to: who, ans: e }); actor.pending = null; break; }
@@ -1249,7 +1260,7 @@ class Component extends DCLogic {
       theme: theme, query: '', agent: null, tag: '', prio: '', milestone: '',
       blockedOnly: false, attentionOnly: false, hideDone: false,
       collapsed: {}, sel: null, lb: null, tab: 'overview', drawer: null,
-      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null
+      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null, escBusy: false, escText: '', escError: null
     }, Component.fromHash());
     window.addEventListener('hashchange', () => this.setState(Component.fromHash()));
     window.addEventListener('sw-render', () => this.toHash());
@@ -1258,7 +1269,7 @@ class Component extends DCLogic {
   // New data from the poller (see the live data section below).
   load(live) {
     this.M = SwarmDerive.derive(live.events, live.tq);
-    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = live.error;
+    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = live.error; this.sessions = live.sessions;
     this.forceUpdate();
   }
 
@@ -1459,6 +1470,30 @@ class Component extends DCLogic {
       hasTask: !!esc.e.task, task: esc.e.task, openTask: esc.e.task ? open(+esc.e.task) : null,
       more: openEsc.length > 1 ? '+' + (openEsc.length - 1) + ' more' : '', hasMore: openEsc.length > 1
     } : { options: [] };
+    // Answer from the page: POST api/answer runs `swarm answer`, which logs it and wakes an ended ORC-01.
+    if (esc) {
+      const id = (esc.e.data || {}).id || esc.e.ts;
+      const answer = async (text) => {
+        text = String(text || '').trim(); if (!text) return;
+        this.setState({ escBusy: true, escError: null });
+        try {
+          const r = await fetch('api/answer', { method: 'POST', headers: { 'X-Swarm': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, answer: text }) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.out || 'the dashboard server answered ' + r.status);
+          this.setState({ escText: '' });
+        } catch (x) { this.setState({ escError: 'Could not send: ' + x.message }); }
+        this.setState({ escBusy: false });
+      };
+      const served = location.protocol !== 'file:';
+      Object.assign(escView, {
+        canAnswer: served, readOnly: !served, busy: !!s.escBusy, text: s.escText || '',
+        optionBtns: escView.options.map((o) => ({ text: o, pick: () => answer(o) })),
+        onText: (ev) => this.setState({ escText: ev.target.value }),
+        submit: (ev) => { ev.preventDefault(); answer(s.escText); },
+        sendOff: !!s.escBusy || !String(s.escText || '').trim(),
+        hasError: !!s.escError, error: s.escError || ''
+      });
+    }
 
     // Agents
     const STATUS = {
@@ -1474,8 +1509,13 @@ class Component extends DCLogic {
     };
     const stateRank = { active: 0, blocked: 1, working: 2, reviewing: 3, testing: 4, advising: 5, assigned: 6, idle: 7, released: 8 };
     const groupRank = { orc: 0, disc: 1, des: 2, build: 3, qual: 4, ops: 5, docs: 6 };
+    // Live sessions from `swarm dashboard` (GET api/agents), null until known: the log says who was hired, this says who runs.
+    const sess = this.sessions;
+    const silentMin = (a) => a.last ? Math.floor((Date.now() - new Date(a.last).getTime()) / 60000) : 0;
     const decorate = (a) => {
       const st = STATUS[a.status] || STATUS.idle;
+      const gone = !!sess && a.status !== 'released' && !sess[a.id];
+      const silent = !!sess && !gone && a.key !== 'orc' && ['working', 'reviewing', 'testing', 'blocked', 'advising', 'assigned'].indexOf(a.status) !== -1 && silentMin(a) >= 15;
       const t = a.task ? byId[a.task] : null;
       let doing = '';
       if (a.key === 'orc') doing = P.closed ? 'Project closed' : 'Running the project · ' + tasks.filter((x) => x.lane !== 'done').length + ' open tasks';
@@ -1485,7 +1525,8 @@ class Component extends DCLogic {
       const tier = a.model ? a.model + (a.effort ? ' · ' + a.effort : '') : '';
       return Object.assign({}, a, {
         mono: monoOf(a.id), doing: doing, statusLabel: st.label,
-        label: a.id + ' · ' + a.role + ' · ' + st.label + (t ? ' · #' + t.id : '') + (tier ? ' · ' + tier : ''),
+        label: a.id + ' · ' + a.role + ' · ' + st.label + (t ? ' · #' + t.id : '') + (tier ? ' · ' + tier : '') + (gone ? ' · session ended' : '') + (silent ? ' · silent ' + silentMin(a) + ' min' : ''),
+        ring: silent ? '0 0 0 2px var(--warn)' : 'none', railOpacity: gone ? '0.45' : '1',
         pressed: s.agent === a.id, dot: st.color, dotCls: st.pulse ? 'pulse' : '',
         hasTask: !!t && a.key !== 'orc', opacity: a.status === 'released' ? '0.6' : '1',
         tier: tier, hasTier: !!tier, tierWhy: a.why || '', escalatedTier: !!a.why,
@@ -1498,7 +1539,8 @@ class Component extends DCLogic {
     const active = all.filter((a) => a.status !== 'released');
     const sorted = active.slice().sort((a, b) => (stateRank[a.status] - stateRank[b.status]) || (groupRank[a.key] - groupRank[b.key]) || a.id.localeCompare(b.id));
     const rail = sorted.slice(0, railSize);
-    const busy = active.filter((a) => ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1).length;
+    const orcAsleep = !!sess && !!M.events.length && !P.closed && !P.stopped && !P.paused && !sess['ORC-01'];
+    const busy = active.filter((a) => ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1 && (!sess || sess[a.id])).length;
     const rq = s.rosterQuery.trim().toLowerCase().replace(/^#/, '');
     const rMatch = (a) => !rq || (a.id + ' ' + a.role + ' ' + a.statusLabel + ' ' + a.doing + ' ' + (a.model || '')).toLowerCase().indexOf(rq) !== -1;
     const GROUPS = [['orc', 'Orchestrator'], ['disc', 'Discovery & product'], ['des', 'Design'], ['build', 'Build'], ['qual', 'Quality'], ['ops', 'Release & operations'], ['docs', 'Documentation & go-to-market']];
@@ -1583,7 +1625,7 @@ class Component extends DCLogic {
       const pN = checks.filter((c) => c.passed).length; const fN = checks.filter((c) => c.failed).length;
       const sevColor = (sv) => ['blocker', 'critical', 'high', 'major'].indexOf(sv) !== -1 ? 'var(--danger)' : (['minor', 'medium', 'low'].indexOf(sv) !== -1 ? 'var(--warn)' : 'var(--muted)');
       const findings = t.findings.map((f) => ({ sev: f.sev, isUx: f.kind === 'ux', what: f.what, where: f.where, hasWhere: !!f.where, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
-      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', pause: 'var(--warn)', resume: 'var(--l-done)', stop: 'var(--danger)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
+      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', pause: 'var(--warn)', resume: 'var(--l-done)', stop: 'var(--danger)', answer: 'var(--l-done)', wake: 'var(--accent)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
       const events = t.events.slice().reverse().map((e) => {
         const a = sid(e.actor); const d = e.data || {};
         const rest = Object.assign({}, d); delete rest.text; delete rest.to; delete rest.artifacts;
@@ -1675,7 +1717,8 @@ class Component extends DCLogic {
         };
       })(),
       hasEsc: !!esc && !P.stopped && s.escHidden !== esc.id, esc: escView, hideEsc: () => this.setState({ escHidden: esc ? esc.id : null }),
-      liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : (P.stopped ? 'Stopped' : (P.paused ? 'Paused' : 'Live')))), liveColor: P.closed || P.stopped || this.error || !M.events.length ? 'var(--faint)' : (P.paused ? 'var(--warn)' : 'var(--live)'), liveCls: P.closed || P.stopped || P.paused || this.error || !M.events.length ? '' : 'pulse',
+      liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : (P.stopped ? 'Stopped' : (P.paused ? 'Paused' : (orcAsleep ? 'ORC asleep' : 'Live'))))), liveColor: P.closed || P.stopped || this.error || !M.events.length ? 'var(--faint)' : (P.paused || orcAsleep ? 'var(--warn)' : 'var(--live)'), liveCls: P.closed || P.stopped || P.paused || orcAsleep || this.error || !M.events.length ? '' : 'pulse',
+      liveTitle: orcAsleep ? 'ORC-01\'s session has ended. The swarm guard wakes it when a reply comes in, or after a quiet spell.' : '',
       hasNotice: this.error === 'file' || !M.events.length,
       notice: this.error === 'file' ? 'Open this page through "swarm dashboard": a page opened from a file cannot read .swarm/events.jsonl.' : 'No events yet. Waiting for .swarm/events.jsonl: start the swarm by running "swarm" in the project folder.',
       lastEventTime: lastTs ? fmt(lastTs) : '—', eventTotal: M.events.length,
@@ -1716,7 +1759,7 @@ class Component extends DCLogic {
  * Poll .swarm/events.jsonl (required) and .swarm/tasqx.json (optional) every 2 s. Re-derive only when a file changed;
  * the log is append-only, so when the old text is a prefix of the new one only the new tail is parsed. */
 const D = window.SwarmDerive;
-const live = { text: '', events: [], tqText: null, tq: null, tqNext: 0, fails: 0, error: null };
+const live = { text: '', events: [], tqText: null, tq: null, tqNext: 0, fails: 0, error: null, sessions: null, sessNext: 0 };
 const app = __boot(Component);
 async function get(url) {
   const r = await fetch(url, { cache: 'no-store' });
@@ -1749,6 +1792,16 @@ async function poll() {
       live.tqNext = Date.now() + 30000;
       if (live.tqText !== null) { live.tqText = null; live.tq = null; changed = true; }
     }
+  }
+  // Live sessions every 10 s, keyed by roster name. A page not served by `swarm dashboard` keeps sessions null.
+  if (location.protocol !== 'file:' && Date.now() >= live.sessNext) {
+    live.sessNext = Date.now() + 10000;
+    try {
+      const r = await fetch('api/agents', { headers: { 'X-Swarm': '1' }, cache: 'no-store' });
+      const list = r.ok ? await r.json() : null;
+      const next = Array.isArray(list) ? Object.fromEntries(list.map((x) => [D.shortId(x.name), x])) : null;
+      if (JSON.stringify(next) !== JSON.stringify(live.sessions)) { live.sessions = next; changed = true; }
+    } catch (e) { if (live.sessions) { live.sessions = null; changed = true; } }
   }
   if (changed) app.load(live);
 }
