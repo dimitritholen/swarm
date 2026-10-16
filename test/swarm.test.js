@@ -282,7 +282,7 @@ test('guard supervision: wakes an ended ORC-01 with the replies it has not seen,
   ]);
   assert.equal(p.tick(), 'wake sa unseen');
   const call = p.calls();
-  assert.match(call, /--bg --resume sid-sa The swarm guard woke you/);
+  assert.match(call, /--bg --resume sid-sa -n sa-ORC-01 The swarm guard woke you/);
   assert.match(call, /sa-DEV-01 delivered #1: parser done/);
   assert.doesNotMatch(call, /task_start/, 'only what ORC-01 must act on');
   assert.deepEqual(p.log().slice(-1).map((x) => x.actor + ' ' + x.type), ['swarm wake']);
@@ -340,7 +340,7 @@ test('swarm answer resolves an escalation and wakes an ended ORC-01 with it', ()
   assert.equal(r.status, 0, r.stderr);
   const a = p.log().pop();
   assert.deepEqual([a.actor, a.type, a.data.resolves, a.data.answer], ['swarm', 'answer', 'esc-1', 'move pricing to after v1']);
-  assert.match(p.calls(), /--bg --resume sid-sg The user answered esc-1 \(Create an account\?\): move pricing to after v1/);
+  assert.match(p.calls(), /--bg --resume sid-sg -n sg-ORC-01 The user answered esc-1 \(Create an account\?\): move pricing to after v1/);
   assert.match(run(['answer', 'esc-1', 'again'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'sg' }) }).stderr, /no open escalation esc-1/, 'answered once');
   const page = fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8');
   const block = page.split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0];
@@ -821,7 +821,7 @@ test('chat with ORC-01: swarm say logs the message and wakes an ended ORC-01; OR
   const say = (text, extra) => run(['say', text], { cwd: p.dir, env: Object.assign({}, p.e, extra) });
   assert.equal(say('Skip the Windows README for now, macOS first').stdout.trim(), 'msg-1');
   const m = p.log().pop(); assert.deepEqual([m.actor, m.type, m.data.id, m.data.text], ['swarm', 'user_message', 'msg-1', 'Skip the Windows README for now, macOS first']);
-  assert.match(p.calls(), /--bg --resume sid-ch The user wrote to you on the dashboard \(msg-1\): Skip the Windows README/);
+  assert.match(p.calls(), /--bg --resume sid-ch -n ch-ORC-01 The user wrote to you on the dashboard \(msg-1\): Skip the Windows README/);
   assert.equal(say('x'.repeat(2001)).status, 1);
   // An idle ORC-01 with no live inbox watcher (started before the hook had one) is stopped and woken with the message;
   // one whose watcher runs is left to it.
@@ -829,7 +829,7 @@ test('chat with ORC-01: swarm say logs the message and wakes an ended ORC-01; OR
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[ "$1" != stop ] || echo '[]' > "$SWARM_AGENTS"\n`);
   const live = p.e.SWARM_AGENTS, orc = JSON.stringify([{ name: 'ch-ORC-01', id: 'o1', status: 'idle' }]);
   fs.writeFileSync(live, orc); say('Any news?');
-  assert.match(p.calls(), /^stop o1$/m); assert.match(p.calls(), /--resume sid-ch The user wrote to you on the dashboard \(msg-2\): Any news\?/);
+  assert.match(p.calls(), /^stop o1$/m); assert.match(p.calls(), /--resume sid-ch -n ch-ORC-01 The user wrote to you on the dashboard \(msg-2\): Any news\?/);
   fs.writeFileSync(live, orc); fs.writeFileSync(path.join(p.dir, '.swarm/orc-watch'), String(process.pid)); say('And now?');
   assert.doesNotMatch(p.calls(), /msg-3/); fs.writeFileSync(live, '[]');
   // A worker cannot write as the user: not through swarm say, answer or permit, nor through swarm-log.
@@ -879,7 +879,7 @@ test('swarm wake says when a session carries a large context; swarm verify notes
   assert.match(run(['wake', 'DEV-01', 'next task'], { cwd: p.dir, env: e }).stderr, /fw-DEV-01 carries 180k tokens of context, re-read every turn: for a new task, release it and hire it fresh/);
   fs.writeFileSync(path.join(tdir, 'sid-dev.jsonl'), line(30000));
   assert.doesNotMatch(run(['wake', 'DEV-01', 'rework'], { cwd: p.dir, env: e }).stderr, /carries/);
-  assert.match(p.calls(), /--bg --resume sid-dev rework/);
+  assert.match(p.calls(), /--bg --resume sid-dev -n fw-DEV-01 rework/);
 });
 
 test('stepped response: a build too small to matter is not frozen', async () => {
@@ -926,7 +926,7 @@ test('guard supervision: stops an idle ORC-01 that has no inbox watcher and has 
   fs.writeFileSync(st, JSON.stringify(Object.assign(JSON.parse(fs.readFileSync(st, 'utf8')), { deaf: Math.floor(Date.now() / 1000) - 60 })));
   assert.equal(p.tick(), 'orc_stop dw\nwake dw unseen');
   assert.match(p.calls(), /^stop o1$/m);
-  assert.match(p.calls(), /--resume sid-dw The swarm guard woke you[\s\S]*dw-DEV-01 reply #1: DONE #1/);
+  assert.match(p.calls(), /--resume sid-dw -n dw-ORC-01 The swarm guard woke you[\s\S]*dw-DEV-01 reply #1: DONE #1/);
   // With a live watcher it is left alone.
   const q = supervised('dl', [{ ts: iso(10), actor: 'dl-ORC-01', type: 'project_start', summary: 'go' }, { ts: iso(1), actor: 'dl-DEV-01', type: 'reply', task: '1', summary: 'DONE #1' }],
     { live: [{ name: 'dl-ORC-01', id: 'o1', sessionId: 'sid-dl', status: 'idle' }] });
@@ -952,7 +952,7 @@ test('ORC-01 over orc-context-k: the guard stops it while idle, and swarm wake s
   assert.match(p.log().find((x) => x.type === 'orc_stop').summary, /context is 250k tokens/);
   run(['wake', 'ORC-01', 'DONE #4'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'fr' }) });
   const call = p.calls();
-  assert.doesNotMatch(call, /--resume sid-fr DONE #4/);
+  assert.doesNotMatch(call, /--resume sid-fr/);
   assert.match(call, /^--bg --disallowedTools mcp__computer-use .* -n fr-ORC-01 --append-system-prompt <role>/m);
   assert.match(call, /You are a fresh ORC-01 session/);
   assert.match(call, /#4 Parse the config file — last: ORC-01 escalate|#4 Parse the config file — last: ORC-01 assign/);
@@ -963,7 +963,7 @@ test('ORC-01 over orc-context-k: the guard stops it while idle, and swarm wake s
   // Under the limit it is resumed as before.
   fs.writeFileSync(path.join(p.cfg, 'swarm/config'), 'orc-context-k 400\n');
   run(['wake', 'ORC-01', 'again'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'fr' }) });
-  assert.match(p.calls(), /--bg --resume sid-fr again/);
+  assert.match(p.calls(), /--bg --resume sid-fr -n fr-ORC-01 again/);
 });
 
 test('a worker running swarm in its task worktree works on the project: prefix and log are the project root', () => {
@@ -1008,4 +1008,27 @@ test('swarm hire: a refused hire starts nothing; an allowed one starts claude wi
   assert.match(call, /^--bg --disallowedTools mcp__computer-use --mcp-config \S+mcp\.json --setting-sources project,local --settings \{/);
   assert.match(call, / -n hi-DEV-01 --append-system-prompt /);
   assert.match(call, /--model sonnet --effort medium You are hi-DEV-01\n$/);
+});
+
+test('swarm wake keeps the session name on resume and on a fresh start, and never starts a second ORC-01', () => {
+  const p = supervised('id', [{ ts: iso(5), actor: 'id-ORC-01', type: 'project_start', summary: 'go' }]);
+  const e = Object.assign({}, p.e, { SWARM_PREFIX: 'id' });
+  // Ended: resumed under its own id, with its full name.
+  assert.equal(run(['wake', 'ORC-01', 'news'], { cwd: p.dir, env: e }).status, 0);
+  assert.match(p.calls(), /^--bg --resume sid-id -n id-ORC-01 news$/m);
+  // Still running under an auto title (a resume without -n): no second session, and the guard's wake fails with it.
+  fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'release qa-01 stale brief', id: 'sid-id', sessionId: 'sid-id', status: 'idle' }]));
+  const twice = run(['wake', 'ORC-01', 'again'], { cwd: p.dir, env: e });
+  assert.equal(twice.status, 1); assert.match(twice.stderr, /id-ORC-01 is still running, as "release qa-01 stale brief"/);
+  assert.equal(p.calls().split('\n').filter(Boolean).length, 1, 'nothing started');
+  fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify({ ts: iso(0), actor: 'id-DEV-01', type: 'reply', task: '1', summary: 'DONE #1', data: {} }) + '\n');
+  p.tick();
+  assert.equal(p.calls().split('\n').filter(Boolean).length, 1, 'the guard started no second ORC-01');
+  assert.ok(!p.log().some((x) => x.type === 'wake'), 'and logged no wake that did not happen');
+  // A fresh start (over orc-context-k) carries the name too.
+  fs.writeFileSync(p.e.SWARM_AGENTS, '[]');
+  const tr = path.join(path.dirname(p.cfg), '.claude/projects/x'); fs.mkdirSync(tr, { recursive: true });
+  fs.writeFileSync(path.join(tr, 'sid-id.jsonl'), JSON.stringify({ type: 'assistant', message: { id: 'm', usage: { input_tokens: 5, cache_read_input_tokens: 250000 } } }) + '\n');
+  run(['wake', 'ORC-01', 'fresh'], { cwd: p.dir, env: e });
+  assert.match(p.calls(), / -n id-ORC-01 --append-system-prompt <role>/);
 });

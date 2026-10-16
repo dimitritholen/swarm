@@ -447,7 +447,8 @@ Act on them, then go on with the plan.$(echo "$r" | jq -r 'if any(.unseen[]; tes
 $(echo "$r" | jq -r '.stuck[] | "- " + .')
 A worker that waits for input needs a person: treat its task as BLOCKED and reassign or escalate. A silent one: check its task in tasqx and the log, then nudge, wake or reassign it, and go on with the plan."
       else msg="The swarm guard woke you: nothing was logged for $hb minutes and no escalation is open. Check ListAgents, tasqx and the tail of .swarm/events.jsonl for stalled workers, nudge or reassign them, and go on with the plan."; fi
-      (cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" wake ORC-01 "$msg") </dev/null >/dev/null 2>&1 || true
+      # A refused wake (ORC-01 still runs under another name) starts nothing and logs nothing: no wake happened.
+      (cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" wake ORC-01 "$msg") </dev/null >/dev/null 2>&1 &&
       SWARM_LOG=$log "$kit/bin/swarm-log" swarm wake - "Woke ORC-01: $(case $why in (unseen) echo 'replies came in after its last turn' ;; (stuck) echo "workers look stuck: $(echo "$r" | jq -r '.stuck | join(", ")')" ;; (*) echo "heartbeat after $hb quiet minutes" ;; esac)" "{\"reason\":\"$why\"}" || true
       echo "wake $p $why"; w=$now
     fi
@@ -875,15 +876,20 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  # Optional role add-on: DEV-01 and DEV-02 both read prompts/roles/DEV.md.
                  role=$(role_of "${2:-}")
                  [ -n "${2:-}" ] && [ -f "$kit/prompts/roles/$role.md" ] && { echo; cat "$kit/prompts/roles/$role.md"; } || true ;;
-  wake)          # A background worker ends about two minutes after its last reply. This resumes it under the same session id,
-                 # with its whole context and its own saved flags, prompt and model, and hands it the message. Passing flags
-                 # here would start a copy instead. A worker that is still running is messaged with SendMessage.
+  wake)          # A background worker ends about two minutes after its last reply. This resumes its conversation under its name,
+                 # with its whole context and its own saved flags, prompt and model, and hands it the message. A worker that
+                 # is still running is messaged with SendMessage.
                  [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: swarm wake <SESSION> \"<message>\"" >&2; exit 1; }
                  name=$(full_name "$2")
                  if agents_json | jq -e --arg n "$name" '.[] | select(.name == $n)' >/dev/null; then
                    echo "swarm: $name is still running: send it the message with SendMessage" >&2; exit 1; fi
                  sid=$(agents_all_json | jq -r --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last | .sessionId // empty')
                  [ -n "$sid" ] || { echo "swarm: no earlier session named $name: hire it instead" >&2; exit 1; }
+                 # Still running under another name (a resume without -n took an auto title, "release qa-01 stale
+                 # brief"): resuming a running session starts a copy, and in the swarmtray run the guard woke two ORC-01s
+                 # that way. Leave it be.
+                 run=$(agents_json | jq -r --arg s "$sid" '[.[] | select(.sessionId == $s)] | last | .name // empty')
+                 if [ -n "$run" ]; then echo "swarm: $name is still running, as \"$run\": send it the message with SendMessage" >&2; exit 1; fi
                  why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: wake refused: $why" >&2; exit 1; }
                  # How much the session re-reads every turn: the context of its last response.
                  ctx=$(ctx_of "$sid"); ensure_guard
@@ -906,7 +912,10 @@ The message that woke you:
 $3"
                  fi
                  [ -z "$ctx" ] || [ "$ctx" -lt 100000 ] || echo "swarm: $name carries $((ctx / 1000))k tokens of context, re-read every turn: for a new task, release it and hire it fresh" >&2
-                 prepare_project; exec claude --bg --resume "$sid" "$3" ;;
+                 # -n keeps the name. Claude Code then continues the conversation as a copy with the session's saved
+                 # options and a new id (checked live); without -n, a copy of a session that was still stopping got an
+                 # auto title ("release qa-01 stale brief"), and the guard, missing $name, woke ORC-01 a second time.
+                 prepare_project; exec claude --bg --resume "$sid" -n "$name" "$3" ;;
   release)       # swarm release SESSION: stop a worker and every process it left running. `claude stop` ends the session
                  # alone; its builds, dev servers and background commands live on. The set is taken before the stop, because
                  # the stop reparents the children to launchd, where only the environment marker still finds them. Works for a
