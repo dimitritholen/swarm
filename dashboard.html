@@ -84,6 +84,8 @@ details>summary:hover{color:var(--accent)}
 @keyframes sw-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--live) 55%,transparent)}100%{box-shadow:0 0 0 7px transparent}}
 @keyframes sw-in{from{transform:translateX(28px);opacity:0}}
 @keyframes sw-fade{from{opacity:0}}
+@keyframes sw-dot{0%,60%,100%{transform:none;opacity:.35}30%{transform:translateY(-4px);opacity:1}}
+.typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:sw-dot 1.2s ease-in-out infinite}.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
 .pulse{animation-delay:var(--pd,0ms)}
 .still{animation:none}
 .img-missing{display:flex!important;flex-direction:column;justify-content:center;gap:4px;padding:8px 10px;background:var(--surface-2);color:var(--muted);font-size:12px;overflow:hidden;text-align:left}
@@ -93,7 +95,7 @@ details>summary:hover{color:var(--accent)}
 .sw aside[role=dialog],.sw .scrim{position:fixed!important}
 /* Phone: the header rows wrap tall, so the page scrolls vertically and the board keeps a usable height of its own. */
 @media (max-width:767px){.sw{height:auto!important;min-height:100vh;overflow:visible!important}.sw>main{flex:0 0 auto!important;height:85vh;padding-top:12px!important}}
-@media (prefers-reduced-motion:reduce){.pulse,.drawer,.scrim{animation:none}.card:hover,.av:hover,button.thumb:hover{transform:none}}
+@media (prefers-reduced-motion:reduce){.pulse,.drawer,.scrim,.typing i{animation:none}.card:hover,.av:hover,button.thumb:hover{transform:none}}
 </style>
 </head>
 <body>
@@ -980,6 +982,7 @@ details>summary:hover{color:var(--accent)}
             </div>
           </template>
         </template>
+        <template data-k="if" value="{{chatTyping}}"><div class="typing" role="status" aria-label="ORC-01 is writing" style="align-self: flex-start; display: flex; gap: 5px; padding: 12px 13px; border-radius: 12px 12px 12px 4px; background: var(--surface-2); border: 1px solid var(--line)"><i></i><i></i><i></i></div></template>
       </div>
       <template data-k="if" value="{{chatServed}}">
         <form onSubmit="{{chatSend}}" style="display: flex; gap: 8px; align-items: center; padding: 10px; border-top: 1px solid var(--line)">
@@ -1900,6 +1903,8 @@ class Component extends DCLogic {
           chatOpen: !!s.chatOpen, chatClosed: !s.chatOpen, chatServed: served, chatReadOnly: !served,
           chatUnread: !s.chatOpen && lastOrc > (s.chatSeen || 0),
           chatToggle: () => this.setState({ chatOpen: !s.chatOpen, chatSeen: Date.now() }),
+          // ORC-01 is busy while a message waits for its answer: show it writing, like a chat app does.
+          chatTyping: !!orcLive && orcLive.status === 'busy' && msgs.some((m) => m.from === 'you' && !answered.has(m.id)),
           chatStatus: status, hasChatStatus: !!status, chatEmpty: msgs.length === 0,
           chatMsgs: msgs.map((m) => ({ text: m.text, time: hm(m.ts), mine: m.from === 'you', theirs: m.from !== 'you',
             pending: m.from === 'you' && !answered.has(m.id) })),

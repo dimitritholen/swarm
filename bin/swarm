@@ -849,7 +849,14 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  [ -f .swarm/events.jsonl ] || { echo "swarm: no .swarm/events.jsonl here: run it in the project folder" >&2; exit 1; }
                  id=msg-$(( $(grep -c '"type":"user_message"' .swarm/events.jsonl || true) + 1 ))
                  "$kit/bin/swarm-log" swarm user_message - "You: $(echo "$t" | head -c 120)" "$(jq -cn --arg i "$id" --arg t "$t" '{id: $i, text: $t}')"
-                 if ! agents_json | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null; then
+                 row=$(agents_json | jq -c --arg n "$prefix-ORC-01" '[.[] | select(.name == $n)] | last // empty')
+                 # An idle ORC-01 without a live inbox watcher (a session started before plugins/swarm-hooks had one) would
+                 # never hear it: stop it, so the wake below resumes it with the message.
+                 if [ -n "$row" ] && [ "$(echo "$row" | jq -r .status)" = idle ] && ! kill -0 "$(cat .swarm/orc-watch 2>/dev/null || echo x)" 2>/dev/null; then
+                   claude stop "$(echo "$row" | jq -r .id)" >/dev/null 2>&1 || true
+                   for _ in 1 2 3 4 5; do agents_json | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null || { row=; break; }; sleep 1; done
+                 fi
+                 if [ -z "$row" ]; then
                    "$kit/bin/swarm" wake ORC-01 "The user wrote to you on the dashboard ($id): $t
 Answer them with: swarm chat $id \"<your reply>\" (a sentence or two), and act on it as their direction." </dev/null >/dev/null 2>&1 || true
                  fi

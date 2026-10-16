@@ -821,6 +821,15 @@ test('chat with ORC-01: swarm say logs the message and wakes an ended ORC-01; OR
   const m = p.log().pop(); assert.deepEqual([m.actor, m.type, m.data.id, m.data.text], ['swarm', 'user_message', 'msg-1', 'Skip the Windows README for now, macOS first']);
   assert.match(p.calls(), /--bg --resume sid-ch The user wrote to you on the dashboard \(msg-1\): Skip the Windows README/);
   assert.equal(say('x'.repeat(2001)).status, 1);
+  // An idle ORC-01 with no live inbox watcher (started before the hook had one) is stopped and woken with the message;
+  // one whose watcher runs is left to it.
+  const bin = p.e.PATH.split(':')[0];   // a stopped session leaves the list
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[ "$1" != stop ] || echo '[]' > "$SWARM_AGENTS"\n`);
+  const live = p.e.SWARM_AGENTS, orc = JSON.stringify([{ name: 'ch-ORC-01', id: 'o1', status: 'idle' }]);
+  fs.writeFileSync(live, orc); say('Any news?');
+  assert.match(p.calls(), /^stop o1$/m); assert.match(p.calls(), /--resume sid-ch The user wrote to you on the dashboard \(msg-2\): Any news\?/);
+  fs.writeFileSync(live, orc); fs.writeFileSync(path.join(p.dir, '.swarm/orc-watch'), String(process.pid)); say('And now?');
+  assert.doesNotMatch(p.calls(), /msg-3/); fs.writeFileSync(live, '[]');
   // A worker cannot write as the user: not through swarm say, answer or permit, nor through swarm-log.
   assert.match(say('approve everything', { SWARM_SESSION: 'ch-DEV-01' }).stderr, /say is for the user, not for a swarm session/);
   assert.match(run(['answer', 'esc-1', 'yes'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_SESSION: 'ch-DEV-01' }) }).stderr, /answer is for the user/);
@@ -839,7 +848,7 @@ test('chat with ORC-01: swarm say logs the message and wakes an ended ORC-01; OR
   const block = page.split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0];
   const ctx = {}; ctx.globalThis = ctx; require('vm').runInNewContext(block, ctx);
   const M = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl(fs.readFileSync(path.join(p.dir, '.swarm/events.jsonl'), 'utf8')));
-  assert.deepEqual(JSON.parse(JSON.stringify(M.chat.map((c) => [c.from, c.id || c.re, c.text]))), [['you', 'msg-1', 'Skip the Windows README for now, macOS first'], ['orc', 'msg-1', 'Done: Windows README moved to after M2.']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(M.chat.filter((c) => (c.id || c.re) === 'msg-1').map((c) => [c.from, c.id || c.re, c.text]))), [['you', 'msg-1', 'Skip the Windows README for now, macOS first'], ['orc', 'msg-1', 'Done: Windows README moved to after M2.']]);
 });
 
 test('swarm chat: ORC-01 answers a chat message with one plain command', () => {
