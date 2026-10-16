@@ -844,3 +844,11 @@ test('swarm chat: ORC-01 answers a chat message with one plain command', () => {
   const e = p.log().pop(); assert.deepEqual([e.actor, e.type, e.summary, e.data.re], ['cc-ORC-01', 'chat', 'Idle; waiting on PLN-01', 'msg-1']);
   assert.equal(chat('1', 'x').status, 1); assert.equal(chat('msg-2').status, 1);
 });
+
+test('guard supervision keeps a project whose ORC-01 has not logged yet, and drops one whose folder is gone', () => {
+  const p = supervised('nl', [{ ts: iso(1), actor: 'nl-ORC-01', type: 'project_start', summary: 'go' }]);
+  fs.unlinkSync(path.join(p.dir, '.swarm/events.jsonl'));   // swarm start registered it; ORC-01 has not logged yet
+  p.tick(); assert.match(p.registry(), /^nl\t/, 'still supervised');
+  fs.rmSync(p.dir, { recursive: true, force: true });
+  p.tick(); assert.equal(p.registry(), '', 'its folder is gone: dropped');
+});

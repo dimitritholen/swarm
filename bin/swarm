@@ -311,7 +311,10 @@ supervise_tick() {
   agents=$(agents_json); live=$(echo "$agents" | jq -r '.[].name // empty'); done_list=''
   while IFS=$(printf '\t') read -r p dir; do
     log=$dir/.swarm/events.jsonl
-    [ -f "$log" ] || { done_list="$done_list $p"; continue; }
+    # A project is done when its folder is gone or its log says so (close, stop). A log that does not exist yet is a
+    # swarm whose ORC-01 has not logged its first event: dropping it then left a whole run unsupervised.
+    [ -d "$dir" ] || { done_list="$done_list $p"; continue; }
+    [ -f "$log" ] || continue
     r=$(run_state "$p-ORC-01" "$log" "$agents"); st=$sd/$p.json; [ -s "$st" ] || echo '{}' > "$st"
     if [ "$(echo "$r" | jq .ended)" = true ]; then done_list="$done_list $p"; rm -f "$st"; continue; fi
     # Every escalation, and every session that waits on a person (a dialog, logged by plugins/swarm-hooks), once, as a
@@ -555,7 +558,7 @@ start() {
   box_row Lead "$prefix-ORC-01" "$c_b$c_ink"
   box_row Dashboard 'swarm dashboard (second terminal)' "$c_accent"
   if [ $# -gt 0 ]; then box_status "$c_clay" 'starting ORC-01 with your idea'; else box_status "$c_clay" 'starting ORC-01' 'type your idea at its prompt'; fi
-  register_project "$prefix" "$(pwd -P)"
+  touch .swarm/events.jsonl; register_project "$prefix" "$(pwd -P)"
   # The guard (memory and supervision), one per machine: a second start finds the slot taken and leaves. It outlives this terminal.
   nohup "$kit/bin/swarm" guard >/dev/null 2>&1 &
   # Any words after `swarm` (or `swarm start`) become ORC-01's first message: the project idea.
