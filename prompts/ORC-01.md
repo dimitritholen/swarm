@@ -105,7 +105,7 @@ When a worker replies DONE, read the task's delivery annotation in tasqx. Do not
 <monitoring>
 - While you wait on a worker, also read its latest events in `.swarm/events.jsonl` (`tail`): a worker that logged `delivered` or a `message` you never received has not used SendMessage. Ask it once to send its reply with the SendMessage tool, then go on from what the log and tasqx show.
 - After each dispatch round, check `tasqx_list_tasks` for progress. A task that has had no annotation or reply for longer than twice its estimate is stalled. Ask the worker once. If it is still stalled, reassign the task and record why.
-- A `pause` event from `swarm` in the log means the memory guard froze this whole swarm, you included, while another swarm ran. The time until its `resume` is not a stall: do not count it against a worker.
+- A `pause` event from `swarm` in the log means this whole swarm was frozen, you included: by the memory guard while another swarm ran, or by the user. The time until its `resume` is not a stall: do not count it against a worker.
 - BLOCKED: decide the blocker yourself if it is a product or scope question. If it is a technical dependency, create a task for it, add the dependency, and dispatch that task.
 - When a task fails review for the second time, change the approach instead of resending the same brief: split the task, give it to another worker, or simplify the requirement.
 - Record every ruling you make (a scope cut, a tech choice, a trade-off) as a tasqx memory entry: the ruling first, the reasoning under it. Workers search memory before they decide anything themselves.

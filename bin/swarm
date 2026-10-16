@@ -78,6 +78,9 @@ while True:
 ' "$d" "$@"; }
 # Guard: pause (SIGSTOP) or resume (SIGCONT) a whole swarm, its ORC-01 and every worker with all their child processes.
 paused_file() { echo "$(dirname "$gcfg")/paused"; }
+# Swarms the user paused (swarm pause, the dashboard's button): the guard never resumes them, nor counts them as running.
+held_file() { echo "$(dirname "$gcfg")/held"; }
+list_rm() { [ ! -f "$1" ] || { grep -vx "$2" "$1" > "$1.tmp" || true; mv "$1.tmp" "$1"; }; }
 proc_tree() { echo "$1"; for c in $(pgrep -P "$1"); do proc_tree "$c"; done; }
 # Processes whose environment carries this session's CLAUDE_CODE_SESSION_ID, which Claude Code sets in every tool
 # command. That finds what a session detached from itself (a dev server, a build, a background command, all
@@ -102,7 +105,7 @@ guard_log() {
 guard_tick() {
   pf=$(paused_file); mkdir -p "$(dirname "$pf")"; touch "$pf"; free=$(mem_free)
   swarms=$(agents_json | jq -r '[.[] | select((.name // "") | test("-ORC-01$"))] | sort_by(.startedAt) | .[].name | sub("-ORC-01$"; "")')
-  live=$(for s in $swarms; do grep -qx "$s" "$pf" || echo "$s"; done)
+  live=$(for s in $swarms; do grep -qsx "$s" "$pf" "$(held_file)" || echo "$s"; done)
   if [ "$free" -lt "$(pause_free)" ] && [ "$(echo "$live" | grep -c .)" -ge 2 ]; then
     s=$(echo "$live" | tail -1); signal_swarm STOP "$s"; echo "$s" >> "$pf"
     guard_log "$s" pause "Paused: memory at $free% free, under pause-free-mem $(pause_free); resumes at $(min_free)%"; echo "pause $s"
@@ -110,6 +113,19 @@ guard_tick() {
     s=$(tail -1 "$pf"); signal_swarm CONT "$s"; sed '$d' "$pf" > "$pf.tmp" && mv "$pf.tmp" "$pf"
     guard_log "$s" resume "Resumed: memory back at $free% free"; echo "resume $s"
   fi; }
+# End one session (a row of claude agents --json; LIVE non-empty when it runs) and every process it runs or left
+# running. The set is taken before the stop, because the stop reparents the children to launchd, where only the
+# environment marker still finds them. Paused processes are continued first: a stopped process cannot act on TERM.
+end_session() {
+  pid=$(echo "$1" | jq -r '.pid // empty') sid=$(echo "$1" | jq -r '.sessionId // empty')
+  procs=$(session_procs "$pid" "$sid")
+  for q in $procs; do kill -CONT "$q" 2>/dev/null || true; done
+  [ -z "$2" ] || claude stop "$(echo "$1" | jq -r .id)" >/dev/null 2>&1 || true
+  # TERM first, so a dev server or build can clean up; KILL what is still there after 5 s.
+  for q in $procs; do kill -TERM "$q" 2>/dev/null || true; done
+  i=0 left=''; while [ $i -lt 10 ]; do left=$(for q in $procs; do ! kill -0 "$q" 2>/dev/null || echo "$q"; done); [ -n "$left" ] || break; sleep 0.5; i=$((i + 1)); done
+  for q in $left; do kill -KILL "$q" 2>/dev/null || true; done
+  echo "$procs" | grep -c . || true; }
 resume_all() { pf=$(paused_file); [ -s "$pf" ] || return 0
   while read -r s; do signal_swarm CONT "$s"; guard_log "$s" resume "Resumed: the guard stopped"; done < "$pf"; : > "$pf"; }
 worker_flags() {
@@ -214,8 +230,28 @@ case "${1:-start}" in
                  box_row Events .swarm/events.jsonl
                  [ -z "$loop" ] || box_row tasqx "project:$prefix · export every 15 s"
                  box_status "$c_ok" serving 'ctrl-c stops the server'
-                 # ponytail: the server's startup line and access log (one line per 2 s poll) are silenced; drop the redirect to debug.
-                 python3 -m http.server "$port" --bind 127.0.0.1 -d .swarm >/dev/null 2>&1 ;;
+                 # Serves .swarm/ and takes the page's pause, resume and stop buttons as POST /api/<action>, which runs
+                 # `swarm <action>` here. Only the page itself may: a POST must carry the header X-Swarm, which makes a browser
+                 # ask permission first (CORS preflight) that this server never gives another site, and the Host check stops
+                 # DNS rebinding. No access log (one line per 2 s poll).
+                 python3 -c '
+import http.server, json, subprocess, sys
+port, swarm = int(sys.argv[1]), sys.argv[2]
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k): super().__init__(*a, directory=".swarm", **k)
+    def log_message(self, *a): pass
+    def do_POST(self):
+        act = self.path[len("/api/"):]
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        if act not in ("pause", "resume", "stop") or self.headers.get("X-Swarm") != "1" or host not in ("127.0.0.1", "localhost"):
+            self.send_error(403); return
+        r = subprocess.run([swarm, act], capture_output=True, text=True, timeout=120)
+        body = json.dumps({"ok": r.returncode == 0, "out": (r.stdout + r.stderr).strip()}).encode()
+        self.send_response(200 if r.returncode == 0 else 500)
+        self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body)))
+        self.end_headers(); self.wfile.write(body)
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+' "$port" "$kit/bin/swarm" 2>/dev/null ;;
   prefix)        echo "$prefix" ;;
   roster)        # Only the roles this project has on: a switched-off role cannot be hired, so ORC-01 and PLN-01 never see it.
                  off=$(cfg_get roles-off)
@@ -344,14 +380,21 @@ case "${1:-start}" in
                  row=$(agents_json | jq -c --arg n "$name" '[.[] | select(.name == $n)] | last // empty')
                  live=$row; [ -n "$row" ] || row=$(agents_all_json | jq -c --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last // empty')
                  [ -n "$row" ] || { echo "swarm: no session named $name" >&2; exit 1; }
-                 pid=$(echo "$row" | jq -r '.pid // empty') sid=$(echo "$row" | jq -r '.sessionId // empty')
-                 procs=$(session_procs "$pid" "$sid")
-                 [ -z "$live" ] || claude stop "$(echo "$row" | jq -r .id)" >/dev/null 2>&1 || true
-                 # TERM first, so a dev server or build can clean up; KILL what is still there after 5 s.
-                 for q in $procs; do kill -TERM "$q" 2>/dev/null || true; done
-                 i=0; while [ $i -lt 10 ]; do left=$(for q in $procs; do ! kill -0 "$q" 2>/dev/null || echo "$q"; done); [ -n "$left" ] || break; sleep 0.5; i=$((i + 1)); done
-                 for q in $left; do kill -KILL "$q" 2>/dev/null || true; done
-                 echo "released $name: $(echo "$procs" | grep -c .) processes ended" ;;
+                 echo "released $name: $(end_session "$row" "$live") processes ended" ;;
+  pause|resume|stop) # This project's whole swarm, ORC-01 included; the dashboard's buttons call these. pause freezes every
+                 # session and process (SIGSTOP) until resume, and the memory guard leaves it alone. stop ends them all, the
+                 # way release ends one worker. Each logs pause, resume or stop as the actor swarm.
+                 rows=$(agents_json | jq -c --arg p "$prefix-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$")))')
+                 [ -n "$rows" ] || { echo "swarm: no session of $prefix is running" >&2; exit 1; }
+                 hf=$(held_file) pf=$(paused_file); mkdir -p "$(dirname "$hf")"
+                 case $1 in
+                   pause)  signal_swarm STOP "$prefix"; list_rm "$pf" "$prefix"; grep -qsx "$prefix" "$hf" || echo "$prefix" >> "$hf"; what='Paused by you' ;;
+                   resume) signal_swarm CONT "$prefix"; list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; what='Resumed by you' ;;
+                   stop)   echo "$rows" | while read -r row; do end_session "$row" 1 >/dev/null; done
+                           list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; n=$(echo "$rows" | grep -c .); what="Stopped by you: $n session$([ "$n" = 1 ] || echo s) ended" ;;
+                 esac
+                 "$kit/bin/swarm-log" swarm "$1" - "$what" "{\"free\":$(mem_free)}"
+                 echo "$prefix: $what" ;;
   verify)        # After (or during) a run: the log against tasqx, git and .swarm/artifacts, through the dashboard's own rules.
                  command -v tasqx >/dev/null && tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1 || true
                  exec node "$kit/test/verify-run.js" . ;;

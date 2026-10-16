@@ -82,7 +82,7 @@ In nodeterm, add a **Browser** node and point it at that URL.
 |---------|--------------|
 | `swarm ["<idea>"]` / `swarm start ["<idea>"]` | Starts `<prefix>-ORC-01` in the current folder, with the idea as its first message. Creates a git repo with a first commit if there is none, keeps `.swarm/` out of git, and trusts the folder for Claude Code. Refuses when this project's ORC-01 is already running, or when the tasqx project of this prefix is archived from an earlier run (tasqx cannot delete a project, so use another folder name or `SWARM_PREFIX`). With `SWARM_BG=1`, ORC-01 starts as a background session (`claude attach <prefix>-ORC-01` opens it). |
 | `swarm help` | Prints usage |
-| `swarm dashboard [port]` | Serves the live dashboard for this folder, on the first free port from 8765 up unless you give one |
+| `swarm dashboard [port]` | Serves the live dashboard for this folder, on the first free port from 8765 up unless you give one. Its Pause, Resume and Stop buttons control this project's swarm; only the page itself can use them (a required header and a localhost check keep other sites out). |
 | `swarm prefix` | Prints this folder's session prefix |
 | `swarm roster` | Prints the roster, without the roles switched off for this project |
 | `swarm roles [on\|off ROLE... \| preset small\|all] [--global]` | Shows or switches which roles this project (or, with `--global`, every project) may hire. A switched-off role is left out of `swarm roster` and its hire is refused. PLN, QA and TST, and the last builder, stay on. `small` keeps PRD, PLN, ARC, DEV, FED, REV, QA and TST. |
@@ -93,6 +93,7 @@ In nodeterm, add a **Browser** node and point it at that URL.
 | `swarm worker-prompt [SESSION]` | Prints the shared worker prompt, plus that role's add-on if it has one |
 | `swarm worker-flags SESSION` | Prints the flags that give a session its tools: isolation, the shared MCP servers and the role's plugins. Refuses a switched-off role or a hire beyond `max-agents`, with a reason on stderr and an option that makes `claude` fail, so the hire never starts without its flags. |
 | `swarm wake SESSION "<message>"` | Resumes a worker whose background session has ended, under the same session id and with its context, and hands it the message. ORC-01 uses it instead of hiring again. |
+| `swarm pause` / `swarm resume` / `swarm stop` | This project's whole swarm, ORC-01 included. `pause` freezes every session and every process they run until `resume`; the memory guard never resumes or counts a swarm you paused. `stop` ends them all the way `release` ends one worker. The dashboard's Pause, Resume and Stop buttons run these. Each is logged as `pause`, `resume` or `stop` by `swarm`. |
 | `swarm release SESSION` | Stops a worker and every process it left running: its own process tree, plus whatever it detached (a dev server, a build, a background command), found by the `CLAUDE_CODE_SESSION_ID` Claude Code puts in each tool command's environment. TERM first, KILL after 5 seconds. Works on a session that already ended by itself. `claude stop` alone leaves those processes behind. ORC-01 is not released this way. |
 | `swarm verify` | Checks this project's replay log against tasqx, git and `.swarm/artifacts/`, using the dashboard's own rules. Prints a JSON summary and exits 1 on any issue. |
 | `swarm install` | Installs the marketplace plugins in `plugins/manifest` (left disabled for your own sessions) and pre-fetches the pinned MCP packages |
@@ -237,7 +238,7 @@ Each project gets `.swarm/events.jsonl`, append-only, one JSON event per line. E
 |------|-------|
 | ORC-01 | `project_start` `project_close` `phase` `hire` `release` `task_create` `assign` `reassign` `decision` `advice_request` `message` `review_assign` `test_assign` `task_complete` `escalate` `stall` |
 | Workers | `task_start` `delivered` `merged` `blocked` `review_pass` `review_fail` `test_pass` `test_fail` `accept` `reject` `advice` `decision` `message` |
-| `swarm` (the memory guard) | `pause` `resume` |
+| `swarm` (the memory guard, `swarm pause\|resume\|stop`) | `pause` `resume` `stop` |
 
 Any event can carry `"artifacts":[{"path":"artifacts/<task>/<file>","caption":"…","kind":"screenshot"}]`. Workers save the files under `.swarm/artifacts/`, and the dashboard shows images as thumbnails on the task.
 
@@ -256,7 +257,7 @@ tail -f .swarm/events.jsonl                                           # follow l
 
 `swarm dashboard` serves `.swarm/` on localhost. The page re-reads the log every 2 seconds and shows:
 
-- **Header:** the goal, the lifecycle phase, progress, a decisions log, and a banner whenever ORC-01 escalates to you
+- **Header:** the goal, the lifecycle phase, progress, a decisions log, Pause/Resume and Stop buttons for the whole swarm (Stop asks for a second click), and a banner whenever ORC-01 escalates to you, or the swarm is paused or stopped
 - **Team:** a rail of every active worker (status, role, model), with a full roster grouped by roster section
 - **Board:** five lanes (Backlog, Doing, Review, Test, Done) with search and filters by milestone, tag, priority, agent, needs-attention and waiting-on-dependencies
 - **Task panel:** checks, findings, screenshots, delivery, dependencies, decisions with the advice behind them, and the task's full activity

@@ -168,3 +168,82 @@ test('swarm verify accepts the guard\'s pause and resume events', () => {
   assert.doesNotMatch(out, /unknown event types/);
   assert.match(out, /actors without prefix or roster code: swarm/, 'swarm may only log pause and resume');
 });
+
+test('swarm pause, resume and stop act on this project\'s whole swarm, and the guard leaves a paused one alone', async () => {
+  const cfg = tmp(), bin = tmp(), root = tmp(), p = path.join(root, 'p'); fs.mkdirSync(path.join(p, '.swarm'), { recursive: true });
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "$*" >> "${bin}/calls"\n`, { mode: 0o755 });
+  const sleeper = () => spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' });
+  const orc = sleeper(), dev = sleeper(), other = sleeper();
+  const agents = path.join(cfg, 'agents.json');
+  fs.writeFileSync(agents, JSON.stringify([
+    { name: 'p-ORC-01', id: 'orc1', pid: orc.pid, cwd: p, startedAt: 1 },
+    { name: 'p-DEV-01', id: 'dev1', pid: dev.pid, cwd: p, startedAt: 2 },
+    { name: 'q-ORC-01', id: 'qorc', pid: other.pid, cwd: root, startedAt: 3 }
+  ]));
+  const e = (extra) => env(cfg, Object.assign({ SWARM_PREFIX: 'p', SWARM_AGENTS: agents, SWARM_MEM_FREE: '50', PATH: bin + ':' + process.env.PATH }, extra));
+  const swarmIn = (args, extra) => run(args, { cwd: p, env: e(extra) });
+  const alive = (c) => { try { process.kill(c.pid, 0); return true; } catch (x) { return false; } };
+  try {
+    assert.match(swarmIn(['pause']).stdout, /p: Paused by you/);
+    for (const c of [orc, dev]) assert.equal(state(c.pid), 'T');
+    assert.notEqual(state(other.pid), 'T', 'another project keeps running');
+    assert.equal(fs.readFileSync(path.join(cfg, 'swarm/held'), 'utf8').trim(), 'p');
+    assert.equal(run(['guard', 'tick'], { cwd: root, env: e({ SWARM_MEM_FREE: '5' }) }).stdout.trim(), '', 'a held swarm does not count as running, so q is the last one');
+    assert.equal(run(['guard', 'tick'], { cwd: root, env: e({ SWARM_MEM_FREE: '90' }) }).stdout.trim(), '', 'the guard never resumes a held swarm');
+    assert.equal(state(orc.pid), 'T');
+    swarmIn(['resume']);
+    for (const c of [orc, dev]) assert.notEqual(state(c.pid), 'T');
+    assert.equal(fs.readFileSync(path.join(cfg, 'swarm/held'), 'utf8'), '');
+    swarmIn(['pause']);
+    const r = swarmIn(['stop']);
+    assert.match(r.stdout, /Stopped by you: 2 sessions ended/);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(!alive(orc) && !alive(dev), 'a paused swarm stops too');
+    assert.ok(alive(other));
+    assert.deepEqual(fs.readFileSync(path.join(bin, 'calls'), 'utf8').trim().split('\n').sort(), ['stop dev1', 'stop orc1']);
+    const log = fs.readFileSync(path.join(p, '.swarm/events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(log.map((x) => x.actor + ' ' + x.type), ['swarm pause', 'swarm resume', 'swarm pause', 'swarm stop']);
+    assert.match(swarmIn(['pause'], { SWARM_AGENTS: path.join(cfg, 'none.json') }).stderr, /no session of p is running/);
+  } finally { for (const c of [orc, dev, other]) { try { process.kill(c.pid, 'SIGCONT'); c.kill('SIGKILL'); } catch (x) {} } }
+});
+
+test('dashboard server: serves .swarm/, and takes pause/resume/stop only from its own page', async () => {
+  const cfg = tmp(), bin = tmp(), p = path.join(tmp(), 'p'); fs.mkdirSync(path.join(p, '.swarm'), { recursive: true });
+  fs.writeFileSync(path.join(bin, 'claude'), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const agents = path.join(cfg, 'agents.json');
+  const sleeperP = spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' });
+  fs.writeFileSync(agents, JSON.stringify([{ name: 'p-ORC-01', id: 'o', pid: sleeperP.pid, cwd: p, startedAt: 1 }]));
+  const port = 20000 + (process.pid % 20000);
+  const srv = spawn(swarm, ['dashboard', String(port)], { cwd: p, detached: true, stdio: 'ignore', env: env(cfg, { SWARM_PREFIX: 'p', SWARM_AGENTS: agents, SWARM_MEM_FREE: '50', PATH: bin + ':' + process.env.PATH }) });
+  const http = require('http');
+  const req = (method, pathname, headers) => new Promise((res, rej) => {
+    const r = http.request({ host: '127.0.0.1', port, method, path: pathname, headers: headers || {} }, (resp) => { let b = ''; resp.on('data', (d) => { b += d; }); resp.on('end', () => res({ status: resp.statusCode, body: b })); });
+    r.on('error', rej); r.end();
+  });
+  try {
+    for (let i = 0; i < 40; i++) { try { await req('GET', '/events.jsonl'); break; } catch (x) { await new Promise((r) => setTimeout(r, 150)); } }
+    assert.equal((await req('GET', '/dashboard.html')).status, 200);
+    assert.equal((await req('POST', '/api/pause')).status, 403, 'no X-Swarm header: another site cannot post without a preflight');
+    assert.equal((await req('POST', '/api/pause', { 'X-Swarm': '1', Host: 'evil.example:' + port })).status, 403, 'DNS rebinding');
+    assert.equal((await req('POST', '/api/rm', { 'X-Swarm': '1' })).status, 403, 'only the three actions');
+    assert.equal((await req('OPTIONS', '/api/pause', { Origin: 'https://evil.example' })).status >= 400, true, 'no CORS preflight is ever granted');
+    const ok = await req('POST', '/api/pause', { 'X-Swarm': '1' });
+    assert.equal(ok.status, 200, ok.body);
+    assert.match(JSON.parse(ok.body).out, /Paused by you/);
+    assert.equal(state(sleeperP.pid), 'T');
+    assert.equal(JSON.parse((await req('POST', '/api/resume', { 'X-Swarm': '1' })).body).ok, true);
+  } finally { try { process.kill(-srv.pid, 'SIGTERM'); } catch (x) {} try { process.kill(sleeperP.pid, 'SIGCONT'); sleeperP.kill('SIGKILL'); } catch (x) {} }
+});
+
+test('dashboard: stop shows until the next project_start', () => {
+  const page = fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8');
+  const block = page.split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0];
+  const ctx = {}; ctx.globalThis = ctx; require('vm').runInNewContext(block, ctx);
+  const ev = (type, actor) => JSON.stringify({ ts: '2026-10-16T09:00:00Z', actor: actor || 'swarm', type, task: null, summary: type, data: {} });
+  const d = (types) => ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl(types.map((t) => ev(t[0], t[1])).join('\n'))).project;
+  assert.equal(d([['project_start', 'p-ORC-01'], ['pause'], ['stop']]).stopped.summary, 'stop');
+  assert.equal(d([['project_start', 'p-ORC-01'], ['pause'], ['stop']]).paused, null, 'a stop ends the pause');
+  assert.equal(d([['stop'], ['project_start', 'p-ORC-01']]).stopped, null);
+  const m = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl([ev('project_start', 'p-ORC-01'), JSON.stringify({ ts: '2026-10-16T09:00:00Z', actor: 'p-ORC-01', type: 'hire', task: null, summary: 'h', data: { session: 'p-DEV-01' } }), ev('stop')].join('\n')));
+  assert.equal(m.agents['DEV-01'].status, 'released', 'a stopped swarm has no busy workers');
+});

@@ -143,6 +143,26 @@ details>summary:hover{color:var(--accent)}
       <span class="nw" style="font-size: 13px; color: var(--muted)"><strong style="color: var(--ink); font-weight: 600">{{doneCount}}</strong> of {{totalCount}} done</span>
     </div>
 
+    <template data-k="if" value="{{ctl.show}}">
+      <div role="group" aria-label="Swarm controls" style="display: inline-flex; align-items: center; gap: 6px">
+        <template data-k="if" value="{{ctl.running}}">
+          <button class="ghost" style="height: 36px; min-width: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 0; border-radius: 9px; border-color: var(--line); color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap" onClick="{{ctl.pause}}" disabled="{{ctl.busy}}" aria-label="{{ctl.pauseLabel}}" title="Pause the swarm: freeze ORC-01, every worker and their processes until you resume">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 5v14M15 5v14"></path></svg>
+          </button>
+        </template>
+        <template data-k="if" value="{{ctl.paused}}">
+          <button class="ghost" style="height: 36px; min-width: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 0; border-radius: 9px; border-color: var(--warn); color: var(--warn); font-size: 13px; font-weight: 500; white-space: nowrap" onClick="{{ctl.resume}}" disabled="{{ctl.busy}}" aria-label="{{ctl.resumeLabel}}" title="Resume the swarm where it stopped">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"></path></svg>
+          </button>
+        </template>
+        <button class="ghost" style="height: 36px; min-width: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 {{ctl.stopPad}}; border-radius: 9px; border-color: {{ctl.stopBorder}}; color: var(--danger); font-size: 13px; font-weight: 500; white-space: nowrap" onClick="{{ctl.stop}}" disabled="{{ctl.busy}}" aria-label="{{ctl.stopLabel}}" title="Stop the swarm: end ORC-01, every worker and the processes they started">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+          <template data-k="if" value="{{ctl.confirming}}"><span>{{ctl.stopText}}</span></template>
+        </button>
+        <template data-k="if" value="{{ctl.hasError}}"><span role="alert" style="max-width: 280px; font-size: 12px; color: var(--danger)">{{ctl.error}}</span></template>
+      </div>
+    </template>
+
     <button class="ghost" onClick="{{openDecisions}}" style="height: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 9px; border-color: var(--line); font-size: 13px; font-weight: 500; white-space: nowrap">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v6a6 6 0 0 0 6 6h6"></path><path d="m15 12 3 3-3 3"></path><circle cx="6" cy="19" r="2"></circle></svg>
       Decisions <span style="font-family: var(--mono); color: var(--faint)">{{decisionTotal}}</span>
@@ -185,6 +205,14 @@ details>summary:hover{color:var(--accent)}
     <section aria-label="Swarm paused" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warn) 9%, var(--bg))">
       <span class="badge" style="color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); font-weight: 600">Paused {{project.pausedTime}}</span>
       <span style="font-size: 13.5px; font-weight: 500">{{project.pausedSummary}}</span>
+    </section>
+  </template>
+
+  <!-- ===== Swarm stopped banner (swarm stop, the dashboard's Stop button) ===== -->
+  <template data-k="if" value="{{project.isStopped}}">
+    <section aria-label="Swarm stopped" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--danger) 8%, var(--bg))">
+      <span class="badge" style="color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); font-weight: 600">Stopped {{project.stoppedTime}}</span>
+      <span style="font-size: 13.5px; font-weight: 500">{{project.stoppedSummary}}</span>
     </section>
   </template>
 
@@ -950,7 +978,7 @@ const Component = {
   derive(events, tasqx) {
     const ROLES = Component.roles();
     const codeOf = (id) => id.split('-')[0];
-    const project = { name: '', goal: '', phase: null, phases: [], closed: null, paused: null, started: null };
+    const project = { name: '', goal: '', phase: null, phases: [], closed: null, paused: null, stopped: null, started: null };
     const agents = {}; const tasks = {}; const decisions = []; const advice = []; const escalations = [];
     const agent = (full, ts) => {
       const id = shortId(full);
@@ -977,11 +1005,13 @@ const Component = {
       if (t) { t.events.push(e); t.updated = e.ts; if (t.stalled && shortId(e.actor) !== 'ORC-01') t.stalled = null; }
       if (t && Array.isArray(d.artifacts)) d.artifacts.forEach((a) => { if (a && a.path) t.artifacts.push({ path: a.path, caption: a.caption || a.path.split('/').pop(), kind: a.kind || 'file', by: shortId(e.actor), type: e.type, ts: e.ts, ev: e }); });
       switch (e.type) {
-        case 'project_start': project.goal = d.goal || e.summary; project.started = e.ts; project.closed = null; break;
+        case 'project_start': project.goal = d.goal || e.summary; project.started = e.ts; project.closed = null; project.stopped = null; break;
         case 'phase': project.phase = d.phase; project.closed = null; project.phases.push({ phase: d.phase, ts: e.ts, label: e.summary }); break;
         case 'project_close': project.closed = Object.assign({ ts: e.ts, summary: e.summary }, d); break;
         case 'pause': project.paused = { ts: e.ts, summary: e.summary }; break;
         case 'resume': project.paused = null; break;
+        case 'stop': project.stopped = { ts: e.ts, summary: e.summary }; project.paused = null;
+          Object.values(agents).forEach((a) => { if (a.id !== 'ORC-01') Object.assign(a, { status: 'released', task: null, released: e.ts, pending: null }); }); break;
         case 'decision':
           decisions.push(e); if (t) t.decisions.push(e);
           if (d.resolves) escalations.forEach((x) => { if (x.id === d.resolves) x.resolved = e; });
@@ -1036,7 +1066,7 @@ const Component = {
       }
     }
     Object.keys(agents).forEach((k) => { const a = agents[k]; if (project.name && a.full.indexOf(project.name + '-') !== 0) a.full = project.name + '-' + a.id; if (a.pending === 'advice' && a.status === 'idle') a.status = 'advising'; });
-    if (agents['ORC-01']) { agents['ORC-01'].status = project.closed ? 'idle' : 'active'; agents['ORC-01'].task = null; agents['ORC-01'].hiredAt = project.started; }
+    if (agents['ORC-01']) { agents['ORC-01'].status = project.closed || project.stopped ? 'idle' : 'active'; agents['ORC-01'].task = null; agents['ORC-01'].hiredAt = project.started; }
     Object.keys(tasks).forEach((id) => {
       const t = tasks[id]; t.tq = tasqx && tasqx[id] ? tasqx[id] : null;
       // A task the log does not tag (an older log, or ORC-01 forgot) takes its milestone and role from the tasqx tags.
@@ -1219,7 +1249,7 @@ class Component extends DCLogic {
       theme: theme, query: '', agent: null, tag: '', prio: '', milestone: '',
       blockedOnly: false, attentionOnly: false, hideDone: false,
       collapsed: {}, sel: null, lb: null, tab: 'overview', drawer: null,
-      rosterQuery: '', decisionScope: 'all', escHidden: null
+      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null
     }, Component.fromHash());
     window.addEventListener('hashchange', () => this.setState(Component.fromHash()));
     window.addEventListener('sw-render', () => this.toHash());
@@ -1415,6 +1445,7 @@ class Component extends DCLogic {
     const project = {
       name: P.name, goal: P.goal, isClosed: !!P.closed,
       isPaused: !!P.paused && !P.closed, pausedTime: P.paused ? hm(P.paused.ts) : '', pausedSummary: P.paused ? P.paused.summary : '',
+      isStopped: !!P.stopped && !P.closed, stoppedTime: P.stopped ? hm(P.stopped.ts) : '', stoppedSummary: P.stopped ? P.stopped.summary : '',
       closedTime: P.closed ? hm(P.closed.ts) : '', closedSummary: P.closed ? P.closed.summary : '',
       cut: P.closed ? P.closed.cut || [] : [], risks: P.closed ? P.closed.risks || [] : [],
       hasCut: !!(P.closed && P.closed.cut && P.closed.cut.length), hasRisks: !!(P.closed && P.closed.risks && P.closed.risks.length)
@@ -1552,7 +1583,7 @@ class Component extends DCLogic {
       const pN = checks.filter((c) => c.passed).length; const fN = checks.filter((c) => c.failed).length;
       const sevColor = (sv) => ['blocker', 'critical', 'high', 'major'].indexOf(sv) !== -1 ? 'var(--danger)' : (['minor', 'medium', 'low'].indexOf(sv) !== -1 ? 'var(--warn)' : 'var(--muted)');
       const findings = t.findings.map((f) => ({ sev: f.sev, isUx: f.kind === 'ux', what: f.what, where: f.where, hasWhere: !!f.where, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
-      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', pause: 'var(--warn)', resume: 'var(--l-done)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
+      const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', pause: 'var(--warn)', resume: 'var(--l-done)', stop: 'var(--danger)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
       const events = t.events.slice().reverse().map((e) => {
         const a = sid(e.actor); const d = e.data || {};
         const rest = Object.assign({}, d); delete rest.text; delete rest.to; delete rest.artifacts;
@@ -1619,8 +1650,32 @@ class Component extends DCLogic {
       themeLabel: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
       toggleTheme: () => { const next = theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('swarm-theme', next); } catch (e) {} this.setState({ theme: next }); },
       project: project, phases: phases,
-      hasEsc: !!esc && s.escHidden !== esc.id, esc: escView, hideEsc: () => this.setState({ escHidden: esc ? esc.id : null }),
-      liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : 'Live')), liveColor: P.closed || this.error || !M.events.length ? 'var(--faint)' : 'var(--live)', liveCls: P.closed || this.error || !M.events.length ? '' : 'pulse',
+      // Pause, resume and stop the whole swarm through `swarm dashboard` (POST api/<action>, which runs `swarm <action>`).
+      // Stop asks for a second click within 4 s instead of a dialog. The banner follows from the logged event.
+      ctl: (() => {
+        const act = (a) => async () => {
+          if (a === 'stop' && !s.confirmStop) { clearTimeout(this.stopTimer); this.stopTimer = setTimeout(() => this.setState({ confirmStop: false }), 4000); this.setState({ confirmStop: true, ctlError: null }); return; }
+          this.setState({ ctlBusy: a, confirmStop: false, ctlError: null });
+          try {
+            const r = await fetch('api/' + a, { method: 'POST', headers: { 'X-Swarm': '1' } });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.out || 'the dashboard server answered ' + r.status);
+          } catch (e) { this.setState({ ctlError: 'Could not ' + a + ': ' + e.message }); }
+          this.setState({ ctlBusy: null });
+        };
+        return {
+          show: location.protocol !== 'file:' && !!M.events.length && !P.closed && !P.stopped,
+          paused: !!P.paused, running: !P.paused, busy: !!s.ctlBusy,
+          pause: act('pause'), resume: act('resume'), stop: act('stop'),
+          pauseLabel: s.ctlBusy === 'pause' ? 'Pausing the swarm…' : 'Pause the swarm', resumeLabel: s.ctlBusy === 'resume' ? 'Resuming the swarm…' : 'Resume the swarm',
+          stopLabel: s.ctlBusy === 'stop' ? 'Stopping the swarm…' : (s.confirmStop ? 'Click again to stop the swarm' : 'Stop the swarm'),
+          stopText: s.ctlBusy === 'stop' ? 'Stopping…' : 'Stop?',
+          stopBorder: s.confirmStop ? 'var(--danger)' : 'var(--line)', stopPad: s.confirmStop ? '12px' : '0', confirming: s.confirmStop || s.ctlBusy === 'stop',
+          hasError: !!s.ctlError, error: s.ctlError || ''
+        };
+      })(),
+      hasEsc: !!esc && !P.stopped && s.escHidden !== esc.id, esc: escView, hideEsc: () => this.setState({ escHidden: esc ? esc.id : null }),
+      liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : (P.stopped ? 'Stopped' : (P.paused ? 'Paused' : 'Live')))), liveColor: P.closed || P.stopped || this.error || !M.events.length ? 'var(--faint)' : (P.paused ? 'var(--warn)' : 'var(--live)'), liveCls: P.closed || P.stopped || P.paused || this.error || !M.events.length ? '' : 'pulse',
       hasNotice: this.error === 'file' || !M.events.length,
       notice: this.error === 'file' ? 'Open this page through "swarm dashboard": a page opened from a file cannot read .swarm/events.jsonl.' : 'No events yet. Waiting for .swarm/events.jsonl: start the swarm by running "swarm" in the project folder.',
       lastEventTime: lastTs ? fmt(lastTs) : '—', eventTotal: M.events.length,
