@@ -4,18 +4,49 @@
 #   Notification (a permission prompt or an MCP dialog: the session waits on a person)   -> waiting
 #   Stop whose last message holds a swarm reply line (DONE|BLOCKED|PASS|FAIL|MERGED #id)  -> reply
 # The guard notifies you of each waiting event and hands both to an ended ORC-01, so a dialog or a reply the worker only
-# printed no longer stalls the swarm. SWARM_SESSION, the session's full name, comes from the env that worker_flags puts
-# in --settings; without it (not a swarm session) or without a log, the hook does nothing. It never blocks the session.
+# printed no longer stalls the swarm. And it denies what no swarm session may do, even under bypassPermissions
+# (PreToolUse): git push, sudo, rm -r on a path outside the project, and a file edit outside the project or a temp folder.
+# SWARM_SESSION, the session's full name, comes from the env that worker_flags puts in --settings; without it (not a
+# swarm session) the hook does nothing.
 in=$(cat)
 [ -n "${SWARM_SESSION:-}" ] || exit 0
-log=${CLAUDE_PROJECT_DIR:-$PWD}/.swarm/events.jsonl
-[ -f "$log" ] || exit 0
+root=${CLAUDE_PROJECT_DIR:-$PWD}
+log=$root/.swarm/events.jsonl
 swarm_log=$(dirname "$0")/../../../bin/swarm-log
+deny() { echo "swarm-hooks: $1. Reply BLOCKED #<id> with the reason instead, and ORC-01 escalates." >&2; exit 2; }
+# ponytail: word checks, not a shell parser; a path built from a variable or a glob, or a script that removes files,
+# gets past them. The real fence is a VM or `swarm config sandbox 1`.
+inside() { case ${1#/private} in "${root#/private}"|"${root#/private}"/*|/tmp/*|/var/folders/*) return 0 ;; esac; return 1; }
+# resolve DIR WORD: the absolute path WORD names from DIR (~ and $HOME expanded, .. resolved), or nothing when its
+# folder does not exist (then there is nothing to remove there).
+resolve() { case $2 in ('~'*) p=$HOME${2#'~'} ;; ('$HOME'*) p=$HOME${2#'$HOME'} ;; (/*) p=$2 ;; (*) p=$1/$2 ;; esac
+  if [ -d "$p" ]; then (cd "$p" && pwd -P); else d=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) && echo "$d/$(basename "$p")"; fi; }
 case $(printf '%s' "$in" | jq -r '.hook_event_name // ""') in
+  PreToolUse)
+    case $(printf '%s' "$in" | jq -r '.tool_name // ""') in
+      Bash)
+        cmd=$(printf '%s' "$in" | jq -r '.tool_input.command // ""') s='(^|[;&|(`[:space:]])'
+        ! printf '%s' "$cmd" | grep -qE "${s}git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+push([[:space:]]|\$)" || deny "git push is outward-facing"
+        ! printf '%s' "$cmd" | grep -qE "${s}sudo[[:space:]]" || deny "sudo is not for a swarm session"
+        if printf '%s' "$cmd" | grep -qE "${s}rm[[:space:]]+(-[a-zA-Z]*[rR]|--recursive)"; then
+          # Every path word, from the folder the command is in at that point (a cd moves it), must be in the project.
+          cwd=$(printf '%s' "$in" | jq -r '.cwd // empty'); cwd=${cwd:-$root} prev=''; set -f
+          for w in $(printf '%s' "$cmd" | tr ';&|()' '     '); do
+            if [ "$prev" = cd ]; then cwd=$(resolve "$cwd" "$w") || cwd=/nonexistent
+            else case $w in (-*|rm|cd|*=*) ;; (*) p=$(resolve "$cwd" "$w") && ! inside "$p" && deny "rm -r outside the project: $w" ;; esac; fi
+            prev=$w
+          done
+        fi ;;
+      Edit|Write|MultiEdit|NotebookEdit)
+        f=$(printf '%s' "$in" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')
+        [ -z "$f" ] || inside "$f" || deny "a file outside the project: $f" ;;
+    esac ;;
   Notification)
+    [ -f "$log" ] || exit 0
     SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" waiting - "Waiting on a person: $(printf '%s' "$in" | jq -r '.message // "needs input"')" \
       "$(printf '%s' "$in" | jq -c '{kind: .notification_type, message}')" ;;
   Stop)
+    [ -f "$log" ] || exit 0
     r=$(printf '%s' "$in" | jq -r '.last_assistant_message // ""' | grep -m1 -E '^(DONE|BLOCKED|PASS|FAIL|MERGED) #[0-9]+') || exit 0
     SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" reply "$(echo "$r" | sed -E 's/^[A-Z]+ #([0-9]+).*/\1/')" "$r" "$(jq -cn --arg t "$r" '{text: $t}')" ;;
 esac

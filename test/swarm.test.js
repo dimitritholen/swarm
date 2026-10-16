@@ -285,7 +285,7 @@ test('guard supervision: wakes an ended ORC-01 with the replies it has not seen,
   assert.match(call, /sa-DEV-01 delivered #1: parser done/);
   assert.doesNotMatch(call, /task_start/, 'only what ORC-01 must act on');
   assert.deepEqual(p.log().slice(-1).map((x) => x.actor + ' ' + x.type), ['swarm wake']);
-  assert.equal(p.tick(), '', 'no second wake within 5 minutes');
+  assert.equal(p.tick(), '', 'no second wake within 2 minutes');
 });
 
 test('guard supervision: heartbeat after a quiet spell, never while an escalation waits for you, and one notification', () => {
@@ -428,6 +428,73 @@ test('swarm-hooks: a dialog and a printed reply become waiting and reply events;
   assert.equal(p.notes(), 'Swarm sh needs you | sh-TST-01 waits on you: Claude needs your permission\n');
   p.tick(); assert.equal(p.notes().split('\n').length, 2, 'one notification per waiting event');
   const flags = run(['worker-flags', 'DEV-01'], { cwd: p.dir, env: p.e }).stdout;
-  assert.match(flags, /"env":\{"SWARM_SESSION":"sh-DEV-01"\}/);
+  assert.match(flags, /"env":\{"SWARM_SESSION":"sh-DEV-01"/);
   assert.match(flags, /--plugin-dir \S+\/plugins\/swarm-hooks/);
+});
+
+test('guard supervision: completes a reviewed, tested and merged task, and names the workers that look stuck', () => {
+  const p = supervised('sx', [
+    { ts: iso(40), actor: 'sx-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(30), actor: 'sx-DEV-01', type: 'task_start', task: '1', summary: 'started' },
+    { ts: iso(29), actor: 'sx-QA-01', type: 'review_pass', task: '2', summary: 'PASS' },
+    { ts: iso(28), actor: 'sx-ORC-01', type: 'test_assign', task: '2', summary: 'test', data: { to: 'sx-TST-01' } },
+    { ts: iso(27), actor: 'sx-TST-01', type: 'test_pass', task: '2', summary: 'PASS' },
+    { ts: iso(26), actor: 'sx-DEV-02', type: 'merged', task: '2', summary: 'merged', data: { commit: 'abc123' } },
+    { ts: iso(25), actor: 'sx-QA-01', type: 'review_pass', task: '3', summary: 'PASS' },
+    { ts: iso(24), actor: 'sx-ORC-01', type: 'test_assign', task: '3', summary: 'test', data: { to: 'sx-TST-01' } },
+    { ts: iso(23), actor: 'sx-DEV-02', type: 'merged', task: '3', summary: 'merged too early' }   // no test pass yet
+  ], { live: [{ name: 'sx-DEV-01', state: 'working', startedAt: 1 }, { name: 'sx-QA-01', state: 'blocked', startedAt: Date.now() }, { name: 'sx-TST-01', state: 'working', startedAt: Date.now() }] });
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/tasqx-calls"\n`, { mode: 0o755 });
+  assert.equal(p.tick(), 'complete sx #2\nwake sx unseen');
+  assert.equal(fs.readFileSync(path.join(bin, 'tasqx-calls'), 'utf8'), 'done 2\n', 'only the task with review, test and merge');
+  const done = p.log().find((x) => x.type === 'task_complete');
+  assert.deepEqual([done.actor, done.task, done.data], ['swarm', '2', { reviewer: 'sx-QA-01', tester: 'sx-TST-01', commit: 'abc123' }]);
+  assert.match(p.calls(), /These workers look stuck:\n- sx-DEV-01 silent 30 min\n- sx-QA-01 waits for input/);
+  assert.doesNotMatch(p.calls(), /sx-TST-01 silent/, 'started just now');
+  assert.equal(p.tick(), '', 'completed once; no second wake within 2 minutes');
+  // ORC-01 answers (logs), the replies are seen: only the stuck workers are left, and they wake it 15 minutes apart.
+  fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify({ ts: iso(0), actor: 'sx-ORC-01', type: 'decision', task: null, summary: 'ok', data: {} }) + '\n');
+  p.state({ wake: Math.floor(Date.now() / 1000) - 901 });
+  assert.equal(p.tick(), 'wake sx stuck');
+  assert.match(p.log().pop().summary, /workers look stuck: sx-DEV-01 silent 30 min, sx-QA-01 waits for input/);
+});
+
+test('swarm-hooks: denies git push, sudo, rm -r and edits outside the project (relative paths and cd resolved), for swarm sessions only', () => {
+  const root = path.join(tmp(), 'proj');
+  const hook = (tool, input, who) => spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], {
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input, cwd: root }), encoding: 'utf8',
+    env: Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: root, SWARM_SESSION: who === undefined ? 'p-DEV-01' : who }) }).status;
+  const bash = (command, who) => hook('Bash', { command }, who);
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  const up = '../'.repeat(root.split('/').length + 4);   // from the project folder up to / (.. at / stays at /)
+  for (const c of ['git push origin main', 'git -C /x push', 'cd a && git push', 'sudo make install', `rm -rf ${os.homedir()}/x`, 'rm -r ~/x', 'rm -rf $HOME',
+    `rm -rf ${up}etc`, 'cd ~ && rm -rf x', `cd src; rm -rf ${up}usr/local`])
+    assert.equal(bash(c), 2, 'denied: ' + c);
+  for (const c of ['git commit -m "push button"', 'git log --grep push', `rm -rf ${root}/build`, 'rm -rf build /tmp/x', 'npm test',
+    'rm -rf src/../build', 'cd src && rm -rf ../dist', `cd ${root} && rm -rf src`, 'rm -rf build && npm test'])
+    assert.equal(bash(c), 0, 'allowed: ' + c);
+  assert.equal(hook('Write', { file_path: '/etc/hosts' }), 2);
+  assert.equal(hook('Edit', { file_path: root + '/.claude/worktrees/task-1/a.go' }), 0);
+  assert.equal(bash('git push', ''), 0, 'not a swarm session');
+});
+
+test('worker-flags: sccache for Rust builds when installed, the sandbox for workers when switched on, never for ORC-01; no API key', () => {
+  const p = supervised('sf', [{ ts: iso(1), actor: 'sf-ORC-01', type: 'project_start', summary: 'go' }]);
+  const bin = p.e.PATH.split(':')[0];
+  // This machine's own sccache, if any, stays out of PATH: only the fake one below counts.
+  p.e.PATH = p.e.PATH.split(':').filter((d) => d === bin || !fs.existsSync(path.join(d, 'sccache'))).join(':');
+  const settings = (s) => JSON.parse(/--settings (\S+)/.exec(run(['worker-flags', s], { cwd: p.dir, env: p.e }).stdout)[1]);
+  assert.equal(settings('DEV-01').env.RUSTC_WRAPPER, undefined);
+  assert.equal(settings('DEV-01').sandbox, undefined);
+  fs.writeFileSync(path.join(bin, 'sccache'), '#!/bin/sh\n', { mode: 0o755 });
+  run(['config', 'sandbox', '1'], { cwd: p.dir, env: p.e });
+  const dev = settings('DEV-01');
+  assert.equal(dev.env.RUSTC_WRAPPER, path.join(bin, 'sccache'));
+  assert.deepEqual([dev.sandbox.enabled, dev.sandbox.allowUnsandboxedCommands, dev.sandbox.excludedCommands], [true, false, ['swarm *', 'tasqx *']]);
+  assert.equal(settings('ORC-01').sandbox, undefined, 'ORC-01 hires with $(...), which the sandbox would keep inside');
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\necho "key=\${ANTHROPIC_API_KEY:-none}" >> "${bin}/calls"\n`, { mode: 0o755 });
+  run(['wake', 'ORC-01', 'hi'], { cwd: p.dir, env: Object.assign({}, p.e, { ANTHROPIC_API_KEY: 'sk-test' }) });
+  run(['wake', 'ORC-01', 'hi'], { cwd: p.dir, env: Object.assign({}, p.e, { ANTHROPIC_API_KEY: 'sk-test', SWARM_API_KEY: '1' }) });
+  assert.equal(p.calls(), 'key=none\nkey=sk-test\n');
 });
