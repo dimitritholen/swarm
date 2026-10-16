@@ -300,7 +300,7 @@ notify() {
 # What the supervisor needs from one project's log, since its last project_start: whether it ended, when ORC-01 last
 # logged, what happened after that which ORC-01 must act on, the open escalations, and the last event. With this
 # machine's live sessions as a third argument (claude agents --json) also the workers that look stuck: waiting for
-# input, or silent for 15 minutes since their last event or start. And the tasks that are done but not completed:
+# input, or silent for 15 minutes since their last event, start or activity (.active, with_activity). And the tasks that are done but not completed:
 # merged, with a review pass and, when a test was assigned, a test pass.
 run_state() {
   jq -s -c --arg orc "$1" --argjson live "${3:-[]}" '
@@ -325,7 +325,7 @@ run_state() {
         # A running session is silent only while it works or owes an answer: an idle one that answered waits, as it should.
         stuck: ([$live[] | select((.name // "") | startswith($p) and . != $orc) | .name as $n
                  | select(.state == "blocked" or .status != "idle" or any($owes[]; .n == $n))
-                 | ([$ev[] | select(.actor == $n) | t] + [(.startedAt // 0) / 1000] | max) as $l
+                 | ([$ev[] | select(.actor == $n) | t] + [(.startedAt // 0) / 1000, .active // 0] | max) as $l
                  | if .state == "blocked" then "\($n) waits for input" elif now - $l >= 900 then "\($n) silent since \($l | hm)" else empty end]
                # A session that ended without answering: it crashed, or its turn ended on plain text. Nobody else would notice.
                + [$owes[] | select(.n as $n | ($names | index($n) | not)) | select(now - .at >= 300)
@@ -345,6 +345,18 @@ run_state() {
                  | "\(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end)\(if .type == "user_message" then " " + .data.id else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"],
         open: [$ev[] | select(.type == "escalate") | {id: (.data.id // .ts), q: (.data.question // .summary)} | select(.id as $i | $res | index($i) | not)],
         waiting: [$ev[] | select(.type == "waiting") | {id: "\(.actor)@\(.ts)", q: "\(.actor) waits on you: \(.data.message // .summary)"}] }' "$2"; }
+# This project's live sessions with .active, when each last did something: its transcript's last write, or now while a
+# process it runs (a build, a test suite, a release bundle) uses CPU. A worker in a long build writes nothing to the log
+# or its transcript; in the swarmtray run TST-01 was reported silent all through a release build.
+with_activity() {
+  echo "$1" | jq -c --arg p "$2-" '.[] | select((.name // "") | startswith($p)) | [.pid // "", .sessionId // ""] | @tsv' -r | while IFS=$(printf '\t') read -r pid sid; do
+    a=0; for f in "$(transcripts)"/*/"$sid".jsonl; do [ ! -f "$f" ] || a=$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f"); done
+    kids=$(session_procs "$pid" "$sid" | grep -vx "$pid" | tr '\n' ',' | sed 's/,$//')
+    # ponytail: a CPU share over 1% is "working"; an idle MCP server or a shell waiting on input sits at 0.
+    if [ -n "$kids" ] && ps -o pcpu= -p "$kids" 2>/dev/null | awk '$1 >= 1 { f = 1 } END { exit !f }'; then a=$(date +%s); fi
+    printf '%s\t%s\n' "$sid" "$a"
+  done | jq -Rsc --argjson ag "$1" '[split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}] | from_entries as $a
+    | $ag | map(. + (if (.sessionId // "") != "" and $a[.sessionId] then {active: $a[.sessionId]} else {} end))'; }
 supervise_tick() {
   rf=$(projects_file); [ -s "$rf" ] || return 0
   sd=$(dirname "$gcfg")/supervise; mkdir -p "$sd"; now=$(date +%s); hb=$(cfg_file_get heartbeat-min "$gcfg" || echo 20)
@@ -355,7 +367,7 @@ supervise_tick() {
     # swarm whose ORC-01 has not logged its first event: dropping it then left a whole run unsupervised.
     [ -d "$dir" ] || { done_list="$done_list $p"; continue; }
     [ -f "$log" ] || continue
-    r=$(run_state "$p-ORC-01" "$log" "$agents"); st=$sd/$p.json; [ -s "$st" ] || echo '{}' > "$st"
+    r=$(run_state "$p-ORC-01" "$log" "$(with_activity "$agents" "$p")"); st=$sd/$p.json; [ -s "$st" ] || echo '{}' > "$st"
     if [ "$(echo "$r" | jq .ended)" = true ]; then done_list="$done_list $p"; rm -f "$st"; continue; fi
     # Every escalation, and every session that waits on a person (a dialog, logged by plugins/swarm-hooks), once, as a
     # notification.

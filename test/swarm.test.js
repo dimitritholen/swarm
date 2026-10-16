@@ -1044,3 +1044,43 @@ test('ORC-01 inbox watcher outlives its quiet spell: the Watch hook timeout is a
   assert.ok(def <= cap && cap + settle + step + 30 < watch.timeout, `quiet spell ${cap}s + ${settle + step}s fits in the ${watch.timeout}s timeout`);
   assert.match(src, /end=\$\(\( \$\(date \+%s\) \+ max \)\)/, 'the spell is wall-clock time, not a count of sleeps');
 });
+
+test('stuck detection: a worker whose transcript or child processes are active is not silent', async () => {
+  const p = supervised('ac', [
+    { ts: iso(60), actor: 'ac-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(50), actor: 'ac-ORC-01', type: 'test_assign', task: '1', summary: 'release build', data: { to: 'ac-TST-01' } },
+    { ts: iso(50), actor: 'ac-ORC-01', type: 'assign', task: '2', summary: 'build', data: { to: 'ac-DEV-01' } }
+  ]);
+  // TST-01 runs a release build (a child process using CPU) and has logged nothing for 50 minutes.
+  const tst = spawn('sh', ['-c', 'yes > /dev/null & wait'], { stdio: 'ignore' });
+  // DEV-01 writes its transcript (thinking, tool calls) and has logged nothing for 50 minutes either.
+  const tdir = path.join(path.dirname(p.cfg), '.claude/projects/x'); fs.mkdirSync(tdir, { recursive: true });
+  fs.writeFileSync(path.join(tdir, 'sid-dev.jsonl'), '{}\n');
+  fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'ac-ORC-01', status: 'busy' },
+    { name: 'ac-TST-01', status: 'busy', pid: tst.pid, sessionId: 'sid-tst', startedAt: Date.now() - 3600e3 },
+    { name: 'ac-DEV-01', status: 'busy', pid: 999999, sessionId: 'sid-dev', startedAt: Date.now() - 3600e3 }]));
+  try {
+    await new Promise((r) => setTimeout(r, 1500));   // the child's CPU share rises
+    p.tick();
+    const stuck = fs.existsSync(path.join(p.dir, '.swarm/stuck')) ? fs.readFileSync(path.join(p.dir, '.swarm/stuck'), 'utf8') : '';
+    assert.equal(stuck, '', 'neither is silent');
+    assert.doesNotMatch(p.calls(), /look stuck/, 'and the guard wakes no one for them');
+  } finally { spawnSync('pkill', ['-P', String(tst.pid)]); tst.kill('SIGKILL'); }
+});
+
+test('stuck detection: a worker that did nothing for 15 minutes is silent', () => {
+  const p = supervised('id15', [
+    { ts: iso(60), actor: 'id15-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(50), actor: 'id15-ORC-01', type: 'assign', task: '2', summary: 'build', data: { to: 'id15-DEV-01' } }
+  ]);
+  const idle = spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' });   // a child that uses no CPU
+  const tdir = path.join(path.dirname(p.cfg), '.claude/projects/x'); fs.mkdirSync(tdir, { recursive: true });
+  const f = path.join(tdir, 'sid-dev.jsonl'); fs.writeFileSync(f, '{}\n');
+  const old = Date.now() / 1000 - 16 * 60; fs.utimesSync(f, old, old);   // last written 16 minutes ago
+  fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'id15-ORC-01', status: 'busy' },
+    { name: 'id15-DEV-01', status: 'busy', pid: idle.pid, sessionId: 'sid-dev', startedAt: Date.now() - 3600e3 }]));
+  try {
+    p.tick();
+    assert.match(fs.readFileSync(path.join(p.dir, '.swarm/stuck'), 'utf8'), /^id15-DEV-01 silent since \d\d:\d\dZ\n$/);
+  } finally { spawnSync('pkill', ['-P', String(idle.pid)]); idle.kill('SIGKILL'); }
+});
