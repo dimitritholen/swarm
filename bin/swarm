@@ -435,8 +435,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.reply(200 if ok else 500, json.loads(out) if ok else {"out": out})
     def do_POST(self):
         act = self.path[len("/api/"):]
-        if act not in ("pause", "resume", "stop", "answer", "permit") or not self.ours(): return self.send_error(403)
+        if act not in ("pause", "resume", "stop", "answer", "permit", "attach") or not self.ours(): return self.send_error(403)
         args = [act]
+        if act == "attach":
+            try: who = str(json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)) or b"{}")["id"])
+            except Exception: return self.send_error(400)
+            args += [who]
         if act == "permit":
             try:
                 d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)) or b"{}")
@@ -620,6 +624,18 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null 2>&1 || true
                  fi
                  echo "answered $2" ;;
+  attach)        # swarm attach SESSION: open a running session of this project in a terminal (`claude attach`), to watch it and
+                 # type into it. macOS opens Terminal; elsewhere $SWARM_TERMINAL (a command that takes the command to run as its
+                 # arguments, such as `x-terminal-emulator -e`) or x-terminal-emulator; else it prints the command to run.
+                 [ -n "${2:-}" ] || { echo "usage: swarm attach <SESSION>" >&2; exit 1; }
+                 name=$(full_name "$2"); id=$(agents_json | jq -r --arg n "$name" '[.[] | select(.name == $n)] | last | .id // empty')
+                 [ -n "$id" ] || { echo "swarm: $name is not running; an ended session can be read with claude logs, or woken with swarm wake" >&2; exit 1; }
+                 case $id in (*[!0-9A-Za-z-]*) echo "swarm: unexpected session id $id" >&2; exit 1 ;; esac
+                 if [ -n "${SWARM_TERMINAL:-}" ]; then $SWARM_TERMINAL claude attach "$id" >/dev/null 2>&1 & echo "Opened $name in a terminal"
+                 elif [ "$(uname)" = Darwin ] && command -v osascript >/dev/null; then
+                   osascript -e "tell application \"Terminal\" to do script \"claude attach $id\"" -e 'tell application "Terminal" to activate' >/dev/null && echo "Opened $name in Terminal"
+                 elif command -v x-terminal-emulator >/dev/null; then x-terminal-emulator -e claude attach "$id" >/dev/null 2>&1 & echo "Opened $name in a terminal"
+                 else echo "Run in a terminal: claude attach $id"; fi ;;
   permit)        # swarm permit ASK-ID allow|deny: your answer to a session's permission request (plugins/swarm-hooks logged it
                  # as `waiting` with that ask id; the dashboard's Approve and Deny run this). The waiting hook hands it on.
                  case "${2:-}" in (''|*[!0-9-]*) echo "usage: swarm permit <ask-id> allow|deny" >&2; exit 1 ;; esac
@@ -718,6 +734,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

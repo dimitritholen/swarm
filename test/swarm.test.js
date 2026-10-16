@@ -589,3 +589,16 @@ test('permission requests: the hook logs an ask, swarm permit answers it, the ho
   const open = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl(lines.split('\n').filter((l) => !l.includes('"permit"')).join('\n')));
   assert.equal(open.asks.filter((x) => !x.resolved).length, 3);
 });
+
+test('swarm attach: opens a running session of this project in a terminal, and refuses one that is not running', () => {
+  const p = supervised('sa2', [{ ts: iso(1), actor: 'sa2-ORC-01', type: 'project_start', summary: 'go' }],
+    { live: [{ name: 'sa2-DEV-01', id: 'ab12cd34', state: 'working', status: 'busy' }] });
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'term'), `#!/bin/sh\nprintf '%s\\n' "$*" > "${bin}/term-calls"\n`, { mode: 0o755 });
+  const r = run(['attach', 'DEV-01'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_TERMINAL: path.join(bin, 'term') }) });
+  assert.equal(r.stdout.trim(), 'Opened sa2-DEV-01 in a terminal');
+  for (let i = 0; i < 50 && !fs.existsSync(path.join(bin, 'term-calls')); i++) execFileSync('sleep', ['0.1']);
+  assert.equal(fs.readFileSync(path.join(bin, 'term-calls'), 'utf8'), 'claude attach ab12cd34\n');
+  const gone = run(['attach', 'QA-01'], { cwd: p.dir, env: p.e });
+  assert.equal(gone.status, 1); assert.match(gone.stderr, /sa2-QA-01 is not running/);
+});

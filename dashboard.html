@@ -289,6 +289,7 @@ details>summary:hover{color:var(--accent)}
     <div style="flex: 0 0 auto; display: flex; flex-direction: column; min-width: 128px">
       <span style="font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint)">Team</span>
       <span class="nw" style="font-size: 13px; color: var(--muted)"><strong style="color: var(--ink); font-weight: 600">{{activeAgents}}</strong> {{agentWord}} · <span style="color: var(--live)">{{busyAgents}} busy</span></span>
+      <template data-k="if" value="{{hasAttachMsg}}"><button class="lnk" role="status" onClick="{{clearAttach}}" title="Hide" style="margin-top: 2px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: left; overflow-wrap: anywhere; max-width: 320px">{{attachMsg}}</button></template>
     </div>
     <div class="scroll" style="flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 3px 3px 5px">
       <template data-k="for" list="{{rail}}" as="ag">
@@ -614,6 +615,11 @@ details>summary:hover{color:var(--accent)}
                 </button>
                 <template data-k="if" value="{{a.hasTask}}">
                   <button class="lnk" onClick="{{a.openTask}}" aria-label="Open task #{{a.task}}" style="flex: 0 0 auto; min-height: 36px; padding: 0 8px; font-size: 12.5px; font-weight: 600">#{{a.task}}</button>
+                </template>
+                <template data-k="if" value="{{a.canAttach}}">
+                  <button class="ghost" onClick="{{a.attach}}" aria-label="Open {{a.id}}'s Claude Code session in a terminal" title="claude attach: watch {{a.id}}'s session in a terminal, and type into it if you need to" style="flex: 0 0 auto; min-height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; border-color: var(--line-strong); font-size: 12px; font-weight: 500">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-5-6-5M12 19h8"></path></svg>Attach
+                  </button>
                 </template>
               </div>
             </template>
@@ -1285,7 +1291,7 @@ class Component extends DCLogic {
       theme: theme, query: '', agent: null, tag: '', prio: '', milestone: '',
       blockedOnly: false, attentionOnly: false, hideDone: false,
       collapsed: {}, sel: null, lb: null, tab: 'overview', drawer: null,
-      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null, escBusy: false, escText: '', escError: null, askBusy: null, askError: null
+      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null, escBusy: false, escText: '', escError: null, askBusy: null, askError: null, attachMsg: null
     }, Component.fromHash());
     window.addEventListener('hashchange', () => this.setState(Component.fromHash()));
     window.addEventListener('sw-render', () => this.toHash());
@@ -1556,8 +1562,26 @@ class Component extends DCLogic {
     // Estimated spend per session from `swarm cost --json` (GET api/cost), keyed by roster name; null until known.
     const cost = this.cost, spent = (id) => cost && cost.agents[id] ? cost.agents[id].usd : null;
     const silentMin = (a) => a.last ? Math.floor((Date.now() - new Date(a.last).getTime()) / 60000) : 0;
+    // Busy: the live session says so when it is known (mid-turn, or blocked on input); the log only knows assigned tasks,
+    // and misses work without a task id, such as PLN-01 writing the plan.
+    const liveOf = (a) => sess && sess[a.id];
+    const isBusy = (a) => sess ? !!liveOf(a) && (liveOf(a).status === 'busy' || liveOf(a).state === 'blocked')
+      : ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1;
+    const served = location.protocol !== 'file:';
+    const attach = async (id) => {
+      this.setState({ attachMsg: 'Opening ' + id + '…' });
+      try {
+        const r = await fetch('api/attach', { method: 'POST', headers: { 'X-Swarm': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) });
+        const j = await r.json().catch(() => ({}));
+        this.setState({ attachMsg: j.out || ('the dashboard server answered ' + r.status) });
+      } catch (x) { this.setState({ attachMsg: 'Could not open it: ' + x.message }); }
+    };
     const decorate = (a) => {
-      const st = STATUS[a.status] || STATUS.idle;
+      // The log's status, unless the live session shows more: waiting for input, or mid-turn on work the log has no task for.
+      const lv = liveOf(a);
+      const st = lv && lv.state === 'blocked' ? { label: 'Waits for input', color: 'var(--warn)', pulse: true }
+        : lv && lv.status === 'busy' && !(STATUS[a.status] || {}).pulse && a.key !== 'orc' ? STATUS.working
+        : STATUS[a.status] || STATUS.idle;
       const gone = !!sess && a.status !== 'released' && !sess[a.id];
       const silent = !!sess && !gone && a.key !== 'orc' && ['working', 'reviewing', 'testing', 'blocked', 'advising', 'assigned'].indexOf(a.status) !== -1 && silentMin(a) >= 15;
       const t = a.task ? byId[a.task] : null;
@@ -1576,6 +1600,7 @@ class Component extends DCLogic {
         tier: tier, hasTier: !!tier, tierWhy: a.why || '', escalatedTier: !!a.why,
         hiredText: a.key === 'orc' ? 'started ' + hm(a.hiredAt) : (a.hires > 1 ? 're-hired ' : 'hired ') + hm(a.hiredAt),
         pick: () => this.setState({ agent: s.agent === a.id ? null : a.id, drawer: null }),
+        canAttach: served && !!lv, attach: () => attach(a.id),
         openTask: open(a.task)
       });
     };
@@ -1584,10 +1609,6 @@ class Component extends DCLogic {
     const sorted = active.slice().sort((a, b) => (stateRank[a.status] - stateRank[b.status]) || (groupRank[a.key] - groupRank[b.key]) || a.id.localeCompare(b.id));
     const rail = sorted.slice(0, railSize);
     const orcAsleep = !!sess && !!M.events.length && !P.closed && !P.stopped && !P.paused && !sess['ORC-01'];
-    // Busy: the live session says so when it is known (mid-turn, or blocked on input); the log only knows assigned tasks,
-    // and misses work without a task id, such as PLN-01 writing the plan.
-    const isBusy = (a) => sess ? !!sess[a.id] && (sess[a.id].status === 'busy' || sess[a.id].state === 'blocked')
-      : ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1;
     const busy = active.filter(isBusy).length;
     const rq = s.rosterQuery.trim().toLowerCase().replace(/^#/, '');
     const rMatch = (a) => !rq || (a.id + ' ' + a.role + ' ' + a.statusLabel + ' ' + a.doing + ' ' + (a.model || '')).toLowerCase().indexOf(rq) !== -1;
@@ -1795,6 +1816,7 @@ class Component extends DCLogic {
       blockedOnly: s.blockedOnly, blockedCount: blockedCount, toggleBlocked: () => this.setState({ blockedOnly: !s.blockedOnly }),
       hideDone: s.hideDone, toggleDone: () => this.setState({ hideDone: !s.hideDone }),
       hasAgentFilter: !!s.agent, agentFilter: s.agent || '', clearAgent: () => this.setState({ agent: null }),
+      hasAttachMsg: !!s.attachMsg, attachMsg: s.attachMsg || '', clearAttach: () => this.setState({ attachMsg: null }),
       anyFilter: filtering || s.hideDone,
       clearAll: () => this.setState({ query: '', agent: null, tag: '', prio: '', milestone: '', blockedOnly: false, attentionOnly: false, hideDone: false }),
       shownCount: shown, lanes: lanes,
@@ -1865,9 +1887,10 @@ async function poll() {
       if (JSON.stringify(next) !== JSON.stringify(live.cost)) { live.cost = next; changed = true; }
     } catch (e) { if (live.cost) { live.cost = null; changed = true; } }
   }
-  if (changed) app.load(live);
+  // A render that throws must not end the polling: the page would keep saying Live over a frozen board.
+  if (changed) { try { app.load(live); } catch (e) { console.error('swarm dashboard: render failed', e); } }
 }
-(async function loop() { await poll(); setTimeout(loop, 2000); })();
+(async function loop() { try { await poll(); } catch (e) { console.error('swarm dashboard: poll failed', e); } setTimeout(loop, 2000); })();
 
 /* --------------------------------------------------------------- keyboard
  * Esc closes the top-most overlay (lightbox, then drawer); arrows move through the lightbox; Tab stays inside it. */
