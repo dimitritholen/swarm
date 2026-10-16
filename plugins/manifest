@@ -7,11 +7,12 @@
 #   <plugin>@<market>  an installed marketplace plugin (`swarm install` installs missing ones)
 #   computer-use       allow Claude Code's built-in computer-use server; every other role is denied it
 #   playwright         add the headless browser from mcp-playwright.json; only roles that must see a page get it
-# caveman (_shared) keeps agent-to-agent output terse. ponytail goes to the roles that devise tasks (ORC, PLN, PRD,
-# ARC) and the builders, so neither the plan nor the code grows what the goal does not need.
+# caveman (_shared) keeps agent-to-agent output terse. swarm-hooks (_shared) logs a session that waits on a person and
+# a reply it printed instead of sending, so the guard can act on both. ponytail goes to the roles that devise tasks
+# (ORC, PLN, PRD, ARC) and the builders, so neither the plan nor the code grows what the goal does not need.
 # Roles not listed get _shared only. Edit freely: the next hire picks it up.
 
-_shared caveman
+_shared caveman swarm-hooks
 
 ORC     ponytail@ponytail
 PLN     ponytail@ponytail

@@ -411,3 +411,23 @@ test('swarm cost: each response once, priced from the prices file; the guard pau
     assert.notEqual(state(sleeper.pid), 'T');
   } finally { try { process.kill(sleeper.pid, 'SIGCONT'); sleeper.kill('SIGKILL'); } catch (x) {} }
 });
+
+test('swarm-hooks: a dialog and a printed reply become waiting and reply events; the guard notifies once and hands both to an ended ORC-01', () => {
+  const p = supervised('sh', [{ ts: iso(10), actor: 'sh-ORC-01', type: 'project_start', summary: 'go' }]);
+  const hook = (input, who) => spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')],
+    { input: JSON.stringify(input), encoding: 'utf8', env: Object.assign({}, p.e, { CLAUDE_PROJECT_DIR: p.dir, SWARM_SESSION: who }) });
+  hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' }, 'sh-TST-01');
+  hook({ hook_event_name: 'Stop', last_assistant_message: 'Checked all 5.\nPASS #12' }, 'sh-TST-01');
+  hook({ hook_event_name: 'Stop', last_assistant_message: 'Looking into #12, DONE #12 soon' }, 'sh-TST-01');  // no reply line
+  assert.equal(hook({ hook_event_name: 'Stop', last_assistant_message: 'DONE #13' }, '').status, 0);  // not a swarm session
+  assert.deepEqual(p.log().slice(1).map((x) => [x.actor, x.type, x.task, x.summary].join(' ')),
+    ['sh-TST-01 waiting  Waiting on a person: Claude needs your permission', 'sh-TST-01 reply 12 PASS #12']);
+  assert.equal(p.tick(), 'wake sh unseen');
+  assert.match(p.calls(), /sh-TST-01 waiting: Waiting on a person: Claude needs your permission/);
+  assert.match(p.calls(), /sh-TST-01 reply #12: PASS #12/);
+  assert.equal(p.notes(), 'Swarm sh needs you | sh-TST-01 waits on you: Claude needs your permission\n');
+  p.tick(); assert.equal(p.notes().split('\n').length, 2, 'one notification per waiting event');
+  const flags = run(['worker-flags', 'DEV-01'], { cwd: p.dir, env: p.e }).stdout;
+  assert.match(flags, /"env":\{"SWARM_SESSION":"sh-DEV-01"\}/);
+  assert.match(flags, /--plugin-dir \S+\/plugins\/swarm-hooks/);
+});

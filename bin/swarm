@@ -178,9 +178,10 @@ run_state() {
     | { ended: any($ev[]; .type == "project_close" or .type == "stop"),
         orcLast: $ol, last: ([$ev[] | t] | max // 0),
         unseen: [$ev[] | select(.actor != $orc and t > $ol
-                   and (.type | IN("message", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
+                   and (.type | IN("message", "reply", "waiting", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
                  | "\(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"],
-        open: [$ev[] | select(.type == "escalate") | {id: (.data.id // .ts), q: (.data.question // .summary)} | select(.id as $i | $res | index($i) | not)] }' "$2"; }
+        open: [$ev[] | select(.type == "escalate") | {id: (.data.id // .ts), q: (.data.question // .summary)} | select(.id as $i | $res | index($i) | not)],
+        waiting: [$ev[] | select(.type == "waiting") | {id: "\(.actor)@\(.ts)", q: "\(.actor) waits on you: \(.data.message // .summary)"}] }' "$2"; }
 supervise_tick() {
   rf=$(projects_file); [ -s "$rf" ] || return 0
   sd=$(dirname "$gcfg")/supervise; mkdir -p "$sd"; now=$(date +%s); hb=$(cfg_file_get heartbeat-min "$gcfg" || echo 20)
@@ -190,9 +191,10 @@ supervise_tick() {
     [ -f "$log" ] || { done_list="$done_list $p"; continue; }
     r=$(run_state "$p-ORC-01" "$log"); st=$sd/$p.json; [ -s "$st" ] || echo '{}' > "$st"
     if [ "$(echo "$r" | jq .ended)" = true ]; then done_list="$done_list $p"; rm -f "$st"; continue; fi
-    # Every escalation once, as a notification.
-    for id in $(echo "$r" | jq -r --slurpfile s "$st" '.open[].id | select(. as $i | ($s[0].seen // []) | index($i) | not)'); do
-      notify "Swarm $p needs you" "$(echo "$r" | jq -r --arg i "$id" '.open[] | select(.id == $i) | .q')"
+    # Every escalation, and every session that waits on a person (a dialog, logged by plugins/swarm-hooks), once, as a
+    # notification.
+    for id in $(echo "$r" | jq -r --slurpfile s "$st" '(.open + .waiting)[].id | select(. as $i | ($s[0].seen // []) | index($i) | not)'); do
+      notify "Swarm $p needs you" "$(echo "$r" | jq -r --arg i "$id" '(.open + .waiting)[] | select(.id == $i) | .q')"
       jq -c --arg i "$id" '.seen = ((.seen // []) + [$i])' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
     done
     # The budget, every 2 minutes: a notification at 80%, and at 100% the whole swarm is paused the way `swarm pause`
@@ -255,7 +257,8 @@ worker_flags() {
     esac
   done
   # shellcheck disable=SC2086 # one id per argument
-  settings=$(jq -c '. + {enabledPlugins: ($ARGS.positional | map({(.): true}) | add // {})}' "$kit/plugins/settings.json" --args $ids)
+  # SWARM_SESSION tells plugins/swarm-hooks which session it logs for.
+  settings=$(jq -c --arg n "$(full_name "$1")" '. + {enabledPlugins: ($ARGS.positional | map({(.): true}) | add // {}), env: {SWARM_SESSION: $n}}' "$kit/plugins/settings.json" --args $ids)
   # --disallowedTools and --mcp-config take several values, so each is followed by another flag that ends it.
   [ $cu = 1 ] || printf -- '--disallowedTools mcp__computer-use '
   echo "--mcp-config $mcp --setting-sources project,local --settings $settings --no-chrome$dirs"

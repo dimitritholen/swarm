@@ -1,0 +1,1 @@
+{"name":"swarm-hooks","description":"Logs to the swarm's replay record what a session may never report itself: that it waits on a person, and a reply it printed instead of sending"}

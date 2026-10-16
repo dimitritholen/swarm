@@ -135,7 +135,7 @@ It hires only the roles the plan needs and releases them with `swarm release <SE
 - the Chrome extension
 
 It then adds two layers:
-- **Every session:** tasqx and Context7, from `plugins/mcp.json`, and caveman (always on, so agent-to-agent messages stay terse).
+- **Every session:** tasqx and Context7, from `plugins/mcp.json`, caveman (always on, so agent-to-agent messages stay terse), and swarm-hooks, which logs a session that waits on a person (`waiting`) and every reply line that ends a turn (`reply`), so the guard can notify you and hand both to ORC-01.
 - **Roles that must see a page** (UXD, VIS, FED, QA, TST, PEN, A11, PRF): Playwright, headless, with its own browser profile per worker, from `plugins/mcp-playwright.json`.
 - **Roles that devise or build tasks** (ORC, PLN, PRD, ARC, DEV, FED, MOB, INT, DAT, MLE): ponytail, always on, against over-engineering in the plan and the code.
 - **Per role:** the plugins on that role's line in `plugins/manifest`. Each role's add-on tells the worker when to use them (`<role_tools>`).
@@ -241,6 +241,7 @@ Each project gets `.swarm/events.jsonl`, append-only, one JSON event per line. E
 |------|-------|
 | ORC-01 | `project_start` `project_close` `phase` `hire` `release` `task_create` `assign` `reassign` `decision` `advice_request` `message` `review_assign` `test_assign` `task_complete` `escalate` `stall` |
 | Workers | `task_start` `delivered` `merged` `blocked` `review_pass` `review_fail` `test_pass` `test_fail` `accept` `reject` `advice` `decision` `message` |
+| Any session, from Claude Code hooks (`plugins/swarm-hooks`) | `waiting` (a permission prompt or MCP dialog waits on a person; the guard notifies you) `reply` (a turn ended on a reply line such as `DONE #12`, sent or not) |
 | `swarm` (the guard, and your controls) | `pause` `resume` `stop` `answer` `wake` |
 
 Any event can carry `"artifacts":[{"path":"artifacts/<task>/<file>","caption":"…","kind":"screenshot"}]`. Workers save the files under `.swarm/artifacts/`, and the dashboard shows images as thumbnails on the task.

@@ -15,7 +15,7 @@ const m = D.derive(events, tq);
 const issues = [], ok = [];
 const bad = (s) => issues.push(s), good = (s) => ok.push(s);
 if (lines.length !== events.length) bad(`${lines.length - events.length} malformed log lines`); else good(`all ${lines.length} log lines parse`);
-const KNOWN = 'pause resume stop answer wake accept reject project_start project_close phase hire release task_create assign reassign decision advice_request advice message review_assign test_assign task_complete escalate stall task_start delivered merged blocked review_pass review_fail test_pass test_fail'.split(' ');
+const KNOWN = 'pause resume stop answer wake accept reject project_start project_close phase hire release task_create assign reassign decision advice_request advice message review_assign test_assign task_complete escalate stall task_start delivered merged blocked review_pass review_fail test_pass test_fail waiting reply'.split(' ');
 const unknown = [...new Set(events.map((e) => e.type).filter((t) => !KNOWN.includes(t)))];
 unknown.length ? bad('unknown event types: ' + unknown.join(', ')) : good('every event type is in the contract');
 const roles = D.roles();

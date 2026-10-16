@@ -1,0 +1,14 @@
+{
+  "description": "Log a session that waits on a person, and a swarm reply that ended a turn, to .swarm/events.jsonl",
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog|elicitation_url_dialog",
+        "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/event.sh\"", "timeout": 10 }]
+      }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/event.sh\"", "timeout": 10 }] }
+    ]
+  }
+}
