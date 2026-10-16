@@ -9,6 +9,9 @@ kit=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 # Session prefix keeps swarms in different projects apart: wordcount-ORC-01, wordcount-DEV-01, ...
 prefix=${SWARM_PREFIX:-$(basename "$PWD" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//')}
 link_dashboard() { mkdir -p .swarm && ln -sf "$kit/dashboard.html" .swarm/dashboard.html && ln -sfn "$kit/assets" .swarm/assets; }
+# What only you may do: answer, approve, steer, spend. A swarm session carries SWARM_SESSION (worker_flags), so a
+# worker that tries to answer its own escalation, approve its own request or write to ORC-01 in your name is refused.
+user_only() { [ -z "${SWARM_SESSION:-}" ] || { echo "swarm: $1 is for the user, not for a swarm session ($SWARM_SESSION)" >&2; exit 1; }; }
 # A session name with this project's prefix, given with or without it: DEV-01 and wordcount-DEV-01 both give wordcount-DEV-01.
 full_name() { case $1 in ("$prefix"-*) echo "$1" ;; (*) echo "$prefix-$1" ;; esac; }
 # Role code from a session name: FED-02 and wordcount-FED-02 both give FED.
@@ -298,8 +301,8 @@ run_state() {
                 | select($rv.type == "review_pass" and ((any(.type == "test_assign") | not) or $ts.type == "test_pass"))
                 | {task: .[0].task, reviewer: $rv.actor, tester: $ts.actor, commit: ([.[] | select(.type == "merged")] | last | .data.commit)}],
         unseen: [$ev[] | select(.actor != $orc and t > $ol
-                   and (.type | IN("message", "reply", "waiting", "task_complete", "capacity", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
-                 | "\(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"],
+                   and (.type | IN("message", "reply", "waiting", "task_complete", "capacity", "user_message", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
+                 | "\(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end)\(if .type == "user_message" then " " + .data.id else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"],
         open: [$ev[] | select(.type == "escalate") | {id: (.data.id // .ts), q: (.data.question // .summary)} | select(.id as $i | $res | index($i) | not)],
         waiting: [$ev[] | select(.type == "waiting") | {id: "\(.actor)@\(.ts)", q: "\(.actor) waits on you: \(.data.message // .summary)"}] }' "$2"; }
 supervise_tick() {
@@ -371,7 +374,7 @@ supervise_tick() {
     if [ -n "$why" ]; then
       if [ $why = unseen ]; then msg="The swarm guard woke you: your session had ended, and these came in after your last turn:
 $(echo "$r" | jq -r '.unseen[-12:][] | "- " + .')
-Act on them, then go on with the plan.$(echo "$r" | jq -r 'if (.stuck | length) > 0 then "\nThese workers look stuck:\n" + (.stuck | map("- " + .) | join("\n")) else "" end')"
+Act on them, then go on with the plan.$(echo "$r" | jq -r 'if any(.unseen[]; test(" user_message msg-")) then "\nAnswer each user_message in the chat: swarm chat msg-<n> \"<reply>\"" else "" end')$(echo "$r" | jq -r 'if (.stuck | length) > 0 then "\nThese workers look stuck:\n" + (.stuck | map("- " + .) | join("\n")) else "" end')"
       elif [ $why = stuck ]; then msg="The swarm guard woke you: these workers look stuck:
 $(echo "$r" | jq -r '.stuck[] | "- " + .')
 A worker that waits for input needs a person: treat its task as BLOCKED and reassign or escalate. A silent one: check its task in tasqx and the log, then nudge, wake or reassign it, and go on with the plan."
@@ -622,8 +625,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.reply(200 if ok else 500, json.loads(out) if ok else {"out": out})
     def do_POST(self):
         act = self.path[len("/api/"):]
-        if act not in ("pause", "resume", "stop", "answer", "permit", "attach") or not self.ours(): return self.send_error(403)
+        if act not in ("pause", "resume", "stop", "answer", "permit", "attach", "say") or not self.ours(): return self.send_error(403)
         args = [act]
+        if act == "say":
+            try: text = str(json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)) or b"{}")["text"]).strip()
+            except Exception: return self.send_error(400)
+            if not text or len(text) > 2000: return self.send_error(400)
+            args += [text]
         if act == "attach":
             try: who = str(json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)) or b"{}")["id"])
             except Exception: return self.send_error(400)
@@ -824,9 +832,27 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  esac
                  "$kit/bin/swarm-log" swarm "$1" - "$what" "{\"free\":$(mem_free)}"
                  echo "$prefix: $what" ;;
+  say)           # swarm say "<text>": a message from you to ORC-01, the dashboard's chat. Logged as `user_message` with an id;
+                 # an ended ORC-01 is woken with it at once, an idle one by its inbox watcher, and ORC-01 answers with a
+                 # `chat` event that names the id ({"re":"msg-<n>"}), which the chat shows.
+                 user_only say; shift; t=$*
+                 [ -n "$t" ] && [ ${#t} -le 2000 ] || { echo "usage: swarm say \"<text>\" (at most 2000 characters)" >&2; exit 1; }
+                 [ -f .swarm/events.jsonl ] || { echo "swarm: no .swarm/events.jsonl here: run it in the project folder" >&2; exit 1; }
+                 id=msg-$(( $(grep -c '"type":"user_message"' .swarm/events.jsonl || true) + 1 ))
+                 "$kit/bin/swarm-log" swarm user_message - "You: $(echo "$t" | head -c 120)" "$(jq -cn --arg i "$id" --arg t "$t" '{id: $i, text: $t}')"
+                 if ! agents_json | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null; then
+                   "$kit/bin/swarm" wake ORC-01 "The user wrote to you on the dashboard ($id): $t
+Answer them with: swarm chat $id \"<your reply>\" (a sentence or two), and act on it as their direction." </dev/null >/dev/null 2>&1 || true
+                 fi
+                 echo "$id" ;;
+  chat)          # swarm chat MSG-ID "<reply>": ORC-01's answer to your chat message MSG-ID, shown in the dashboard's chat.
+                 case "${2:-}" in (msg-[0-9]*) ;; (*) echo "usage: swarm chat msg-<n> \"<reply>\"" >&2; exit 1 ;; esac
+                 [ -n "${3:-}" ] || { echo "usage: swarm chat msg-<n> \"<reply>\"" >&2; exit 1; }
+                 "$kit/bin/swarm-log" ORC-01 chat - "$3" "$(jq -cn --arg r "$2" '{re: $r}')"; echo "answered $2" ;;
   answer)        # swarm answer ESC-ID "<answer>": your answer to an open escalation (the dashboard's answer buttons call it).
                  # Logged as an `answer` event that resolves it; an ended ORC-01 is woken with it at once, a running one reads
                  # it in the log.
+                 user_only answer
                  [ -n "${2:-}" ] && [ -n "${3:-}" ] || { echo "usage: swarm answer <esc-id> \"<answer>\"" >&2; exit 1; }
                  [ -f .swarm/events.jsonl ] || { echo "swarm: no .swarm/events.jsonl here: run it in the project folder" >&2; exit 1; }
                  q=$(run_state "$prefix-ORC-01" .swarm/events.jsonl | jq -r --arg i "$2" '.open[] | select(.id == $i) | .q')
@@ -859,6 +885,7 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  box_status "$c_ok" ok 'swarm config resources auto|eco|max' ;;
   permit)        # swarm permit ASK-ID allow|deny: your answer to a session's permission request (plugins/swarm-hooks logged it
                  # as `waiting` with that ask id; the dashboard's Approve and Deny run this). The waiting hook hands it on.
+                 user_only permit
                  case "${2:-}" in (''|*[!0-9-]*) echo "usage: swarm permit <ask-id> allow|deny" >&2; exit 1 ;; esac
                  case "${3:-}" in (allow|deny) ;; (*) echo "usage: swarm permit <ask-id> allow|deny" >&2; exit 1 ;; esac
                  [ -f .swarm/events.jsonl ] || { echo "swarm: no .swarm/events.jsonl here: run it in the project folder" >&2; exit 1; }
@@ -955,6 +982,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

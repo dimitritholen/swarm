@@ -87,7 +87,7 @@ case $event in
     # stops this hook: close the ask then, so the dashboard does not keep offering it.
     echo "$SWARM_SESSION" > "$asks/$ask.pending"
     closed() { rm -f "$asks/$ask.pending" "$asks/$ask.answer"
-      SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" permit - "$1" "$(jq -cn --arg a "$ask" '{ask: $a, timeout: true}')"; exit 0; }
+      SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" ask_closed - "$1" "$(jq -cn --arg a "$ask" '{ask: $a}')"; exit 0; }
     trap 'closed "Answered or ended in the session itself"' TERM HUP INT
     i=0 wait=${SWARM_ASK_WAIT:-1500}
     while [ $i -lt "$wait" ] && [ ! -f "$asks/$ask.answer" ]; do sleep 2; i=$((i + 2)); done
@@ -106,7 +106,7 @@ case $event in
     # and when the project closes or stops.
     case $SWARM_SESSION in (*-ORC-01) ;; (*) exit 0 ;; esac
     [ -f "$log" ] || exit 0
-    me=$root/.swarm/orc-watch; echo $$ > "$me"
+    me=$root/.swarm/orc-watch; echo $$ > "$me"; touch "$root/.swarm/chat-wakes"
     tr=$(printf '%s' "$in" | jq -r '.transcript_path // ""'); seen=$(wc -l < "$log") stuck0=$(cat "$root/.swarm/stuck" 2>/dev/null)
     # A turn of its own shows as a new user entry in its transcript (a prompt, a message, a tool result); Claude Code
     # still writes the end of this turn after the hook starts, so the count is taken once that has settled.
@@ -120,6 +120,17 @@ case $event in
       new=$(tail -n +"$((seen + 1))" "$log" | jq -r --arg orc "$SWARM_SESSION" 'select(.actor != $orc and (.type | IN("reply", "waiting", "answer", "permit", "blocked", "delivered", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "task_complete", "capacity")))
         | "- \(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"' 2>/dev/null | tail -n 15)
       stuck=$(cat "$root/.swarm/stuck" 2>/dev/null)
+      # The user's chat messages it has not answered yet (no `chat` event naming their id), however long ago they came:
+      # one that arrived mid-turn is not lost. At most two wakes each, so an unanswered one cannot loop.
+      chat=$(jq -sr --rawfile w "$root/.swarm/chat-wakes" '([.[] | select(.type == "chat") | .data.re]) as $done
+        | ($w | split("\n") | group_by(.) | map({key: .[0], value: length}) | from_entries) as $n
+        | .[] | select(.type == "user_message" and (.data.id as $i | ($done | index($i) | not) and (($n[$i] // 0) < 2)))
+        | "- \(.data.id) (\(.ts[11:16])): \(.data.text)"' "$log" 2>/dev/null)
+      if [ -n "$chat" ]; then
+        echo "$chat" | sed -n 's/^- \(msg-[0-9]*\) .*/\1/p' >> "$root/.swarm/chat-wakes"
+        printf 'The user wrote to you on the dashboard:\n%s\nAnswer each with: swarm chat <msg id> "<your reply>" (a sentence or two), and act on it as their direction.\n' "$chat" >&2
+        exit 2
+      fi
       if [ -n "$new" ] || { [ -n "$stuck" ] && [ "$stuck" != "$stuck0" ]; }; then
         { echo "The swarm kit woke you: these came in while you were idle."
           [ -z "$new" ] || echo "$new"

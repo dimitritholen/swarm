@@ -951,6 +951,51 @@ details>summary:hover{color:var(--accent)}
     </aside>
   </template>
 
+  <!-- ===== Chat with ORC-01 (bottom right) ===== -->
+  <template data-k="if" value="{{chatOpen}}">
+    <section role="dialog" aria-label="Chat with ORC-01" style="position: fixed; right: 20px; bottom: 84px; z-index: 40; width: min(380px, calc(100vw - 40px)); height: min(520px, calc(100vh - 140px)); display: flex; flex-direction: column; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--surface); box-shadow: 0 18px 50px rgba(0,0,0,.28); overflow: hidden">
+      <header style="display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line)">
+        <span style="width: 34px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-family: var(--mono); font-size: 10.5px; font-weight: 600; background: var(--ag-orc-bg); color: var(--ag-orc)">ORC</span>
+        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+          <strong style="font-size: 13.5px">ORC-01 · orchestrator</strong>
+          <template data-k="if" value="{{hasChatStatus}}"><span style="font-size: 11.5px; color: var(--muted)">{{chatStatus}}</span></template>
+        </span>
+        <button class="ghost" onClick="{{chatToggle}}" aria-label="Close the chat" style="width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--muted)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+        </button>
+      </header>
+      <div class="scroll" aria-live="polite" style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px">
+        <template data-k="if" value="{{chatEmpty}}"><p style="margin: auto 0; text-align: center; font-size: 12.5px; color: var(--muted); line-height: 1.5">Steer the swarm or ask ORC-01 anything: what it is doing, why, or to change course. It answers here.</p></template>
+        <template data-k="for" list="{{chatMsgs}}" as="m">
+          <template data-k="if" value="{{m.mine}}">
+            <div style="align-self: flex-end; max-width: 85%; display: flex; flex-direction: column; align-items: flex-end; gap: 2px">
+              <span style="padding: 8px 11px; border-radius: 12px 12px 4px 12px; background: var(--accent); color: var(--bg); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere">{{m.text}}</span>
+              <span style="font-family: var(--mono); font-size: 10.5px; color: var(--faint)">{{m.time}}<template data-k="if" value="{{m.pending}}"> · delivered, waiting for ORC-01</template></span>
+            </div>
+          </template>
+          <template data-k="if" value="{{m.theirs}}">
+            <div style="align-self: flex-start; max-width: 85%; display: flex; flex-direction: column; gap: 2px">
+              <span style="padding: 8px 11px; border-radius: 12px 12px 12px 4px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere">{{m.text}}</span>
+              <span style="font-family: var(--mono); font-size: 10.5px; color: var(--faint)">ORC-01 · {{m.time}}</span>
+            </div>
+          </template>
+        </template>
+      </div>
+      <template data-k="if" value="{{chatServed}}">
+        <form onSubmit="{{chatSend}}" style="display: flex; gap: 8px; align-items: center; padding: 10px; border-top: 1px solid var(--line)">
+          <input id="chat-text" aria-label="Message to ORC-01" placeholder="Message ORC-01" autocomplete="off" maxlength="2000" value="{{chatText}}" onInput="{{chatOnText}}" style="flex: 1; min-width: 0; height: 40px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font: inherit; font-size: 13px">
+          <button class="ghost" type="submit" disabled="{{chatSendOff}}" style="height: 40px; padding: 0 14px; border-radius: 9px; border-color: var(--accent); color: var(--accent); font-weight: 600; font-size: 13px">Send</button>
+        </form>
+        <template data-k="if" value="{{hasChatError}}"><span role="alert" style="padding: 0 12px 10px; font-size: 12px; color: var(--danger)">{{chatError}}</span></template>
+      </template>
+      <template data-k="if" value="{{chatReadOnly}}"><span style="padding: 10px 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint)">Open the dashboard with swarm dashboard to write to ORC-01, or use swarm say.</span></template>
+    </section>
+  </template>
+  <button onClick="{{chatToggle}}" aria-label="Chat with ORC-01" aria-expanded="{{chatOpen}}" title="Chat with ORC-01" style="position: fixed; right: 20px; bottom: 20px; z-index: 40; width: 52px; height: 52px; border-radius: 50%; border: none; display: grid; place-items: center; background: var(--accent); color: var(--bg); box-shadow: 0 10px 28px rgba(0,0,0,.25); cursor: pointer">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"></path></svg>
+    <template data-k="if" value="{{chatUnread}}"><span style="position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--danger); border: 2px solid var(--bg)"></span></template>
+  </button>
+
   <!-- ===== Screenshot lightbox ===== -->
   <template data-k="if" value="{{hasLb}}">
     <div class="scrim" role="dialog" aria-modal="true" aria-label="Screenshot viewer" style="position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: rgba(6,7,9,.94); color: #E9ECF1">
@@ -1021,7 +1066,7 @@ const Component = {
     const ROLES = Component.roles();
     const codeOf = (id) => id.split('-')[0];
     const project = { name: '', goal: '', phase: null, phases: [], closed: null, paused: null, stopped: null, started: null };
-    const agents = {}; const tasks = {}; const decisions = []; const advice = []; const escalations = []; const asks = [];
+    const agents = {}; const tasks = {}; const decisions = []; const advice = []; const escalations = []; const asks = []; const chat = [];
     const agent = (full, ts) => {
       const id = shortId(full);
       if (!agents[id]) {
@@ -1062,7 +1107,10 @@ const Component = {
         case 'escalate': { const x = { id: d.id || e.ts, e: e, resolved: null }; escalations.push(x); if (t) t.escalations.push(x); break; }
         // A session's permission request (plugins/swarm-hooks), answered with `swarm permit` or left to its own prompt.
         case 'waiting': if (d.ask) asks.push({ id: d.ask, e: e, resolved: null }); break;
-        case 'permit': asks.forEach((x) => { if (x.id === d.ask) x.resolved = e; }); break;
+        case 'permit': case 'ask_closed': asks.forEach((x) => { if (x.id === d.ask) x.resolved = e; }); break;
+        // The dashboard's chat: your messages (swarm say) and ORC-01's replies, which name the message they answer.
+        case 'user_message': chat.push({ from: 'you', id: d.id, text: d.text || e.summary, ts: e.ts }); break;
+        case 'chat': chat.push({ from: 'orc', re: d.re || null, text: e.summary, ts: e.ts }); break;
         case 'advice_request': advice.push({ req: e, to: shortId(d.to), ans: null }); if (d.to) agent(d.to, e.ts).pending = 'advice'; break;
         case 'advice': { const who = shortId(e.actor); const open = advice.filter((a) => a.to === who && !a.ans).pop(); if (open) open.ans = e; else advice.push({ req: null, to: who, ans: e }); actor.pending = null; break; }
         // A hire or release whose session is not a session name (<prefix>-CODE-NN) stays in the activity only.
@@ -1130,7 +1178,7 @@ const Component = {
       const adv = ((dEv.data || {}).advised_by || []).map(shortId);
       dEv._advice = adv.map((who) => advice.filter((a) => a.to === who && a.ans && a.ans.ts <= dEv.ts).pop()).filter(Boolean);
     });
-    return { project: project, agents: agents, tasks: tasks, decisions: decisions, advice: advice, escalations: escalations, asks: asks, events: events };
+    return { project: project, agents: agents, tasks: tasks, decisions: decisions, advice: advice, escalations: escalations, asks: asks, chat: chat, events: events };
   }
 };
 
@@ -1295,7 +1343,7 @@ class Component extends DCLogic {
       theme: theme, query: '', agent: null, tag: '', prio: '', milestone: '',
       blockedOnly: false, attentionOnly: false, hideDone: false,
       collapsed: {}, sel: null, lb: null, tab: 'overview', drawer: null,
-      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null, escBusy: false, escText: '', escError: null, askBusy: null, askError: null, attachMsg: null
+      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null, escBusy: false, escText: '', escError: null, askBusy: null, askError: null, attachMsg: null, chatOpen: false, chatText: '', chatBusy: false, chatError: null, chatSeen: 0
     }, Component.fromHash());
     window.addEventListener('hashchange', () => this.setState(Component.fromHash()));
     window.addEventListener('sw-render', () => this.toHash());
@@ -1830,6 +1878,36 @@ class Component extends DCLogic {
       blockedOnly: s.blockedOnly, blockedCount: blockedCount, toggleBlocked: () => this.setState({ blockedOnly: !s.blockedOnly }),
       hideDone: s.hideDone, toggleDone: () => this.setState({ hideDone: !s.hideDone }),
       hasAgentFilter: !!s.agent, agentFilter: s.agent || '', clearAgent: () => this.setState({ agent: null }),
+      // Chat with ORC-01, bottom right: send with swarm say (POST api/say); ORC-01 answers with chat events.
+      ...(() => {
+        const msgs = M.chat || [], answered = new Set(msgs.filter((m) => m.re).map((m) => m.re));
+        const orcLive = sess ? sess['ORC-01'] : null;
+        const status = !sess ? '' : !orcLive ? 'asleep · a message wakes it' : (orcLive.status === 'busy' ? 'working · reads it after this step' : 'idle · answers in a moment');
+        const lastOrc = msgs.filter((m) => m.from === 'orc').map((m) => new Date(m.ts).getTime()).pop() || 0;
+        const send = async (ev) => {
+          if (ev) ev.preventDefault();
+          const text = String(s.chatText || '').trim(); if (!text || s.chatBusy) return;
+          this.setState({ chatBusy: true, chatError: null });
+          try {
+            const r = await fetch('api/say', { method: 'POST', headers: { 'X-Swarm': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text }) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.out || 'the dashboard server answered ' + r.status);
+            this.setState({ chatText: '' });
+          } catch (x) { this.setState({ chatError: 'Not sent: ' + x.message }); }
+          this.setState({ chatBusy: false });
+        };
+        return {
+          chatOpen: !!s.chatOpen, chatClosed: !s.chatOpen, chatServed: served, chatReadOnly: !served,
+          chatUnread: !s.chatOpen && lastOrc > (s.chatSeen || 0),
+          chatToggle: () => this.setState({ chatOpen: !s.chatOpen, chatSeen: Date.now() }),
+          chatStatus: status, hasChatStatus: !!status, chatEmpty: msgs.length === 0,
+          chatMsgs: msgs.map((m) => ({ text: m.text, time: hm(m.ts), mine: m.from === 'you', theirs: m.from !== 'you',
+            pending: m.from === 'you' && !answered.has(m.id) })),
+          chatText: s.chatText || '', chatSendOff: !!s.chatBusy || !String(s.chatText || '').trim(),
+          chatOnText: (ev) => this.setState({ chatText: ev.target.value }),
+          chatSend: send, hasChatError: !!s.chatError, chatError: s.chatError || ''
+        };
+      })(),
       hasAttachMsg: !!s.attachMsg, attachMsg: s.attachMsg || '', clearAttach: () => this.setState({ attachMsg: null }),
       anyFilter: filtering || s.hideDone,
       clearAll: () => this.setState({ query: '', agent: null, tag: '', prio: '', milestone: '', blockedOnly: false, attentionOnly: false, hideDone: false }),

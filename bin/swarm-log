@@ -15,6 +15,10 @@ case $1 in
   *-*-*|*[!A-Z0-9-]*) actor=$1 ;;
   *) actor=${SWARM_PREFIX:-$(basename "$(dirname "$(dirname "$SWARM_LOG")")" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//')}-$1 ;;
 esac
+# What only the user says (an answer, an approval, a chat message) never comes from a swarm session: a worker could
+# otherwise steer ORC-01 or approve its own request in the user's name.
+case $2 in user_message|answer|permit)
+  [ -z "${SWARM_SESSION:-}" ] || { echo "swarm-log: a $2 event is the user's; $SWARM_SESSION cannot write one" >&2; exit 2; } ;; esac
 # Events the dashboard builds state from must carry their key fields; refuse them otherwise, so the agent fixes the call.
 case $2 in
   task_create) need='.title or (.checks | length > 0)' ;;
