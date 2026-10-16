@@ -1032,3 +1032,15 @@ test('swarm wake keeps the session name on resume and on a fresh start, and neve
   run(['wake', 'ORC-01', 'fresh'], { cwd: p.dir, env: e });
   assert.match(p.calls(), / -n id-ORC-01 --append-system-prompt <role>/);
 });
+
+test('ORC-01 inbox watcher outlives its quiet spell: the Watch hook timeout is above the longest one, which is capped', () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(kit, 'plugins/swarm-hooks/hooks/hooks.json'), 'utf8')).hooks;
+  const watch = hooks.Stop.flatMap((h) => h.hooks).find((h) => / watch$/.test(h.command));
+  // Without a timeout Claude Code ends the hook at its 600 s default: every watcher died 10 minutes into a quiet spell.
+  assert.ok(watch.async && watch.asyncRewake && watch.timeout, 'an explicit timeout');
+  const src = fs.readFileSync(path.join(kit, 'plugins/swarm-hooks/hooks/event.sh'), 'utf8');
+  const def = Number(/max=\$\{SWARM_WATCH_MAX:-(\d+)\}/.exec(src)[1]), cap = Number(/\[ "\$max" -le (\d+) \] \|\| max=\1/.exec(src)[1]);
+  const settle = Number(/SWARM_WATCH_SETTLE:-(\d+)/.exec(src)[1]), step = Number(/SWARM_WATCH_STEP:-(\d+)/.exec(src)[1]);
+  assert.ok(def <= cap && cap + settle + step + 30 < watch.timeout, `quiet spell ${cap}s + ${settle + step}s fits in the ${watch.timeout}s timeout`);
+  assert.match(src, /end=\$\(\( \$\(date \+%s\) \+ max \)\)/, 'the spell is wall-clock time, not a count of sleeps');
+});

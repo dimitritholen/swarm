@@ -112,9 +112,13 @@ case $event in
     # A turn of its own shows as a new user entry in its transcript (a prompt, a message, a tool result); Claude Code
     # still writes the end of this turn after the hook starts, so the count is taken once that has settled.
     turns() { grep -c '"type":"user"' "$tr" 2>/dev/null || echo 0; }
-    sleep "${SWARM_WATCH_SETTLE:-4}"; t0=$(turns) i=0 max=${SWARM_WATCH_MAX:-1200} step=${SWARM_WATCH_STEP:-3}
-    while [ $i -lt "$max" ]; do
-      sleep "$step"; i=$((i + step))
+    # Claude Code kills a hook at its timeout, silently: hooks.json gives this one 1500 s, and the 600 s default it had
+    # before ended every watcher 10 minutes into a quiet spell, which left ORC-01 deaf (orc_stop "no inbox watcher").
+    # So the quiet spell is wall-clock time (a slow jq over a long log stretched a counted one) and ends before that.
+    sleep "${SWARM_WATCH_SETTLE:-4}"; t0=$(turns) max=${SWARM_WATCH_MAX:-1200} step=${SWARM_WATCH_STEP:-3}
+    [ "$max" -le 1400 ] || max=1400; end=$(( $(date +%s) + max ))
+    while [ "$(date +%s)" -lt "$end" ]; do
+      sleep "$step"
       [ "$(cat "$me" 2>/dev/null)" = $$ ] || exit 0
       [ -z "$tr" ] || [ "$(turns)" = "$t0" ] || exit 0
       tail -n +"$((seen + 1))" "$log" | grep -qE '"type":"(project_close|stop)"' && exit 0
