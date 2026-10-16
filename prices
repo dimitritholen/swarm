@@ -1,0 +1,8 @@
+# API list prices in US dollars per million tokens, for swarm cost's estimate. The first row whose model part occurs in a
+# response's model id prices it; a model no row names is priced as the first row, so an estimate errs high, not low.
+# Fast mode (usage.speed "fast") doubles a response's price. Checked 2026-10-16 (third-party listings of the 5.5 family):
+# recheck on Anthropic's pricing page and edit when they change.
+# model   input  output  cache-write-5m  cache-write-1h  cache-read
+opus      4      20      5               8               0.20
+sonnet    2      10      2.50            4               0.10
+haiku     0.10   0.50    0.125           0.20            0.01

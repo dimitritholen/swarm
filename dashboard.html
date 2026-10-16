@@ -132,6 +132,10 @@ details>summary:hover{color:var(--accent)}
       </span>
       <span style="width: 1px; height: 14px; background: var(--line)"></span>
       <span class="nw" style="font-family: var(--mono)">{{eventTotal}} events</span>
+      <template data-k="if" value="{{hasCost}}">
+        <span style="width: 1px; height: 14px; background: var(--line)"></span>
+        <span class="nw" title="{{costTitle}}" style="font-family: var(--mono); color: {{costColor}}">{{costText}}</span>
+      </template>
     </div>
 
     <div style="flex: 1 1 220px; display: flex; align-items: center; gap: 12px; min-width: 180px; max-width: 420px; margin-left: auto">
@@ -1269,7 +1273,7 @@ class Component extends DCLogic {
   // New data from the poller (see the live data section below).
   load(live) {
     this.M = SwarmDerive.derive(live.events, live.tq);
-    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = live.error; this.sessions = live.sessions;
+    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = live.error; this.sessions = live.sessions; this.cost = live.cost;
     this.forceUpdate();
   }
 
@@ -1511,6 +1515,8 @@ class Component extends DCLogic {
     const groupRank = { orc: 0, disc: 1, des: 2, build: 3, qual: 4, ops: 5, docs: 6 };
     // Live sessions from `swarm dashboard` (GET api/agents), null until known: the log says who was hired, this says who runs.
     const sess = this.sessions;
+    // Estimated spend per session from `swarm cost --json` (GET api/cost), keyed by roster name; null until known.
+    const cost = this.cost, spent = (id) => cost && cost.agents[id] ? cost.agents[id].usd : null;
     const silentMin = (a) => a.last ? Math.floor((Date.now() - new Date(a.last).getTime()) / 60000) : 0;
     const decorate = (a) => {
       const st = STATUS[a.status] || STATUS.idle;
@@ -1525,7 +1531,7 @@ class Component extends DCLogic {
       const tier = a.model ? a.model + (a.effort ? ' · ' + a.effort : '') : '';
       return Object.assign({}, a, {
         mono: monoOf(a.id), doing: doing, statusLabel: st.label,
-        label: a.id + ' · ' + a.role + ' · ' + st.label + (t ? ' · #' + t.id : '') + (tier ? ' · ' + tier : '') + (gone ? ' · session ended' : '') + (silent ? ' · silent ' + silentMin(a) + ' min' : ''),
+        label: a.id + ' · ' + a.role + ' · ' + st.label + (t ? ' · #' + t.id : '') + (tier ? ' · ' + tier : '') + (gone ? ' · session ended' : '') + (silent ? ' · silent ' + silentMin(a) + ' min' : '') + (spent(a.id) != null ? ' · $' + spent(a.id).toFixed(2) : ''),
         ring: silent ? '0 0 0 2px var(--warn)' : 'none', railOpacity: gone ? '0.45' : '1',
         pressed: s.agent === a.id, dot: st.color, dotCls: st.pulse ? 'pulse' : '',
         hasTask: !!t && a.key !== 'orc', opacity: a.status === 'released' ? '0.6' : '1',
@@ -1719,6 +1725,9 @@ class Component extends DCLogic {
       hasEsc: !!esc && !P.stopped && s.escHidden !== esc.id, esc: escView, hideEsc: () => this.setState({ escHidden: esc ? esc.id : null }),
       liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : (P.stopped ? 'Stopped' : (P.paused ? 'Paused' : (orcAsleep ? 'ORC asleep' : 'Live'))))), liveColor: P.closed || P.stopped || this.error || !M.events.length ? 'var(--faint)' : (P.paused || orcAsleep ? 'var(--warn)' : 'var(--live)'), liveCls: P.closed || P.stopped || P.paused || orcAsleep || this.error || !M.events.length ? '' : 'pulse',
       liveTitle: orcAsleep ? 'ORC-01\'s session has ended. The swarm guard wakes it when a reply comes in, or after a quiet spell.' : '',
+      hasCost: !!this.cost, costText: this.cost ? '$' + this.cost.usd.toFixed(2) + (this.cost.budget != null ? ' of $' + this.cost.budget : '') : '',
+      costColor: this.cost && this.cost.budget != null && this.cost.usd >= this.cost.budget * 0.8 ? 'var(--warn)' : 'inherit',
+      costTitle: 'Estimated at list prices from the sessions\' transcripts (swarm cost).' + (this.cost && this.cost.budget != null ? ' The swarm pauses when it reaches the budget (swarm budget USD).' : ' No budget set: swarm budget USD.'),
       hasNotice: this.error === 'file' || !M.events.length,
       notice: this.error === 'file' ? 'Open this page through "swarm dashboard": a page opened from a file cannot read .swarm/events.jsonl.' : 'No events yet. Waiting for .swarm/events.jsonl: start the swarm by running "swarm" in the project folder.',
       lastEventTime: lastTs ? fmt(lastTs) : '—', eventTotal: M.events.length,
@@ -1759,7 +1768,7 @@ class Component extends DCLogic {
  * Poll .swarm/events.jsonl (required) and .swarm/tasqx.json (optional) every 2 s. Re-derive only when a file changed;
  * the log is append-only, so when the old text is a prefix of the new one only the new tail is parsed. */
 const D = window.SwarmDerive;
-const live = { text: '', events: [], tqText: null, tq: null, tqNext: 0, fails: 0, error: null, sessions: null, sessNext: 0 };
+const live = { text: '', events: [], tqText: null, tq: null, tqNext: 0, fails: 0, error: null, sessions: null, sessNext: 0, cost: null, costNext: 0 };
 const app = __boot(Component);
 async function get(url) {
   const r = await fetch(url, { cache: 'no-store' });
@@ -1802,6 +1811,16 @@ async function poll() {
       const next = Array.isArray(list) ? Object.fromEntries(list.map((x) => [D.shortId(x.name), x])) : null;
       if (JSON.stringify(next) !== JSON.stringify(live.sessions)) { live.sessions = next; changed = true; }
     } catch (e) { if (live.sessions) { live.sessions = null; changed = true; } }
+  }
+  // Estimated cost every 30 s, keyed by roster name like the sessions.
+  if (location.protocol !== 'file:' && Date.now() >= live.costNext) {
+    live.costNext = Date.now() + 30000;
+    try {
+      const r = await fetch('api/cost', { headers: { 'X-Swarm': '1' }, cache: 'no-store' });
+      const c = r.ok ? await r.json() : null;
+      const next = c && typeof c.usd === 'number' ? Object.assign({}, c, { agents: Object.fromEntries(Object.entries(c.agents || {}).map(([k, v]) => [D.shortId(k), v])) }) : null;
+      if (JSON.stringify(next) !== JSON.stringify(live.cost)) { live.cost = next; changed = true; }
+    } catch (e) { if (live.cost) { live.cost = null; changed = true; } }
   }
   if (changed) app.load(live);
 }

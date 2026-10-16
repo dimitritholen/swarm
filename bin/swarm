@@ -53,8 +53,33 @@ refusal() {
   max=$(cfg_get max-agents)
   if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish, then hire again"; return; fi
   free=$(mem_free) min=$(min_free)
-  if [ "$free" -lt "$min" ]; then echo "low on memory, $free% free (swarm config min-free-mem $min): release an idle worker or wait for one to finish, then hire again"; fi
+  if [ "$free" -lt "$min" ]; then echo "low on memory, $free% free (swarm config min-free-mem $min): release an idle worker or wait for one to finish, then hire again"; return; fi
+  why=$(over_budget); [ -z "$why" ] || echo "over budget, $why: the user raises it with swarm budget USD"
 }
+# This project's token use and an estimated cost, per session, from Claude Code's own transcripts
+# ($CLAUDE_CONFIG_DIR/projects/*/<session id>.jsonl, and the subagents under it). A response is written once per content
+# block, every line with the same message id: each counts once, from its last line. Prices from the kit's prices file.
+# ponytail: rereads every transcript per call (about 0.05 s per 10 MB); keep per-file totals if that ever shows.
+cost_json() {
+  tdir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects
+  b=$(cfg_get budget | grep -E '^[0-9]+(\.[0-9]+)?$' || echo null)
+  agents_all_json | jq -r --arg p "$prefix-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$"))) | "\(.name) \(.sessionId // "")"' | sort -u |
+    while read -r n sid; do [ -n "$sid" ] || continue
+      for f in "$tdir"/*/"$sid".jsonl "$tdir"/*/"$sid"/subagents/*.jsonl; do
+        [ ! -f "$f" ] || grep -h '"usage"' "$f" | jq -c --arg n "$n" 'select(.type == "assistant" and .message.id != null) | {n: $n, id: .message.id, m: (.message.model // ""), u: .message.usage}' || true
+      done; done |
+    jq -sc --rawfile pr "$kit/prices" --argjson budget "$b" '
+      [$pr | split("\n")[] | select(test("^[a-z]")) | [splits(" +")]] as $rows
+      | def price($m): ([$rows[] | select(.[0] as $k | $m | contains($k))] + $rows)[0][1:] | map(tonumber);
+      def total: {usd: ((map(.usd) | add // 0) * 100 | round / 100), in: (map(.in) | add // 0), out: (map(.out) | add // 0),
+                  cacheWrite: (map(.cw) | add // 0), cacheRead: (map(.cr) | add // 0)};
+      group_by(.id) | map(last | .u as $u | price(.m) as $p | ($u.cache_creation.ephemeral_1h_input_tokens // 0) as $w1
+        | {n, in: ($u.input_tokens // 0), out: ($u.output_tokens // 0), cw: ($u.cache_creation_input_tokens // 0), cr: ($u.cache_read_input_tokens // 0)}
+        | .usd = ((.in * $p[0] + .out * $p[1] + (.cw - $w1) * $p[2] + $w1 * $p[3] + .cr * $p[4]) / 1e6 * (if $u.speed == "fast" then 2 else 1 end)))
+      | total + {budget: $budget, agents: (group_by(.n) | map({key: .[0].n, value: total}) | from_entries)}'; }
+# "spent $X of budget $Y" when this project has a budget and has reached it, else nothing.
+over_budget() { [ -n "$(cfg_get budget)" ] || return 0
+  cost_json | jq -r 'select(.budget != null and .usd >= .budget) | "spent $\(.usd) of budget $\(.budget)"'; }
 # Run a command holding one of N machine-wide slots named NAME; with WAIT=0, exit quietly when all are taken.
 # The lock is an flock on an inherited file descriptor, so it lasts exactly as long as the command and its children,
 # and a crashed command never leaves a stale slot. N=0 means no limit.
@@ -169,6 +194,22 @@ supervise_tick() {
       notify "Swarm $p needs you" "$(echo "$r" | jq -r --arg i "$id" '.open[] | select(.id == $i) | .q')"
       jq -c --arg i "$id" '.seen = ((.seen // []) + [$i])' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
     done
+    # The budget, every 2 minutes: a notification at 80%, and at 100% the whole swarm is paused the way `swarm pause`
+    # pauses it, so only you resume it, after raising the budget (resume refuses while it is spent).
+    if [ $((now - $(jq -r '.costAt // 0' "$st"))) -ge 120 ] && c=$(cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" cost --json 2>/dev/null) && [ "$(echo "$c" | jq .budget)" != null ]; then
+      usd=$(echo "$c" | jq .usd) bud=$(echo "$c" | jq .budget)
+      if [ "$(echo "$c" | jq '.usd >= .budget')" = true ]; then
+        if ! grep -qsx "$p" "$(held_file)"; then
+          signal_swarm STOP "$p"; list_rm "$(paused_file)" "$p"; echo "$p" >> "$(held_file)"
+          SWARM_LOG=$log "$kit/bin/swarm-log" swarm pause - "Paused: budget reached, \$$usd of \$$bud spent. Raise it with swarm budget USD, then resume" "{\"usd\":$usd,\"budget\":$bud}" || true
+          notify "Swarm $p paused: budget reached" "\$$usd of \$$bud spent. Raise it with: swarm budget USD, then resume."; echo "budget $p"
+        fi
+      elif [ "$(echo "$c" | jq '.usd >= .budget * 0.8')" = true ] && [ "$(jq -r '.warned // 0' "$st")" != "$bud" ]; then
+        notify "Swarm $p: 80% of its budget" "\$$usd of \$$bud spent."
+        jq -c --argjson b "$bud" '.warned = $b' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
+      fi
+      jq -c --argjson t "$now" '.costAt = $t' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
+    fi
     echo "$live" | grep -qx "$p-ORC-01" && continue
     grep -qsx "$p" "$(held_file)" "$(paused_file)" && continue
     w=$(jq -r '.wake // 0' "$st") tries=$(jq -r '.tries // 0' "$st") beats=$(jq -r '.beats // 0' "$st")
@@ -304,7 +345,7 @@ case "${1:-start}" in
                  [ -z "$loop" ] || box_row tasqx "project:$prefix · export every 15 s"
                  box_status "$c_ok" serving 'ctrl-c stops the server'
                  # Serves .swarm/, the page's pause, resume, stop and answer buttons as POST /api/<action>, which runs
-                 # `swarm <action>` here, and this project's live sessions as GET /api/agents. Only the page itself may: every /api request must carry the header X-Swarm, which makes a browser
+                 # `swarm <action>` here, and this project's live sessions as GET /api/agents and its cost as GET /api/cost. Only the page itself may: every /api request must carry the header X-Swarm, which makes a browser
                  # ask permission first (CORS preflight) that this server never gives another site, and the Host check stops
                  # DNS rebinding. No access log (one line per 2 s poll).
                  python3 -c '
@@ -325,8 +366,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return r.returncode == 0, (r.stdout + r.stderr).strip()
     def do_GET(self):
         if not self.path.startswith("/api/"): return super().do_GET()
-        if self.path != "/api/agents" or not self.ours(): return self.send_error(403)
-        ok, out = self.run(["sessions"])
+        act = {"/api/agents": ["sessions"], "/api/cost": ["cost", "--json"]}.get(self.path)
+        if not act or not self.ours(): return self.send_error(403)
+        ok, out = self.run(act)
         self.reply(200 if ok else 500, json.loads(out) if ok else {"out": out})
     def do_POST(self):
         act = self.path[len("/api/"):]
@@ -483,7 +525,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  hf=$(held_file) pf=$(paused_file); mkdir -p "$(dirname "$hf")"
                  case $1 in
                    pause)  signal_swarm STOP "$prefix"; list_rm "$pf" "$prefix"; grep -qsx "$prefix" "$hf" || echo "$prefix" >> "$hf"; what='Paused by you' ;;
-                   resume) signal_swarm CONT "$prefix"; list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; what='Resumed by you' ;;
+                   resume) why=$(over_budget); [ -z "$why" ] || { echo "swarm: not resumed, $why: raise it first with swarm budget USD" >&2; exit 1; }
+                           signal_swarm CONT "$prefix"; list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; what='Resumed by you' ;;
                    stop)   echo "$rows" | while read -r row; do end_session "$row" 1 >/dev/null; done
                            list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; unregister_project "$prefix"; n=$(echo "$rows" | grep -c .); what="Stopped by you: $n session$([ "$n" = 1 ] || echo s) ended" ;;
                  esac
@@ -502,6 +545,24 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null 2>&1 || true
                  fi
                  echo "answered $2" ;;
+  cost)          # swarm cost [--json]: this project's tokens and estimated cost so far, per session (the dashboard reads --json).
+                 [ "${2:-}" != --json ] || { cost_json; exit; }
+                 c=$(cost_json); b=$(echo "$c" | jq -r '.budget // empty')
+                 box_head "cost · project $prefix"
+                 box_row spent "$(printf '$%.2f' "$(echo "$c" | jq -r .usd)") (estimate, list prices)$([ -z "$b" ] || echo " of \$$b")"
+                 h='def h: if . >= 1e6 then "\(. / 1e5 | round / 10)M" elif . >= 1e3 then "\(. / 100 | round / 10)k" else tostring end;'
+                 box_row tokens "$(echo "$c" | jq -r "$h"'"\(.in + .cacheWrite + .cacheRead | h) in (\(.cacheRead | h) cached) · \(.out | h) out"')"
+                 echo "$c" | jq -r "$h"'.agents | to_entries | sort_by(-.value.usd) | .[] | "\(.key)\t\(.value.usd)\t\(.value.out | h) out"' |
+                   while IFS=$(printf '\t') read -r n v o; do box_row "${n#"$prefix"-}" "$(printf '$%.2f · %s' "$v" "$o")"; done
+                 box_status "$c_ok" "$([ -n "$b" ] && echo "budget \$$b" || echo 'no budget')" 'swarm budget USD|off' ;;
+  budget)        # swarm budget [USD|off]: this project's spending limit. The guard pauses the whole swarm when the estimate
+                 # reaches it (a notification at 80% first), and resume waits until you raise it.
+                 case "${2:-}" in
+                   off) cfg_set budget '' "$pcfg" ;;
+                   '') ;;
+                   *) echo "$2" | grep -qE '^[0-9]+(\.[0-9]+)?$' || { echo "usage: swarm budget [USD|off]" >&2; exit 1; }; cfg_set budget "$2" "$pcfg" ;;
+                 esac
+                 exec "$0" cost ;;
   sessions)      # This project's sessions as JSON (name, state, status, startedAt): the dashboard shows who really runs.
                  agents_json | jq -c --arg p "$prefix-" '[.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$"))) | {name, state, status, startedAt}]' ;;
   verify)        # After (or during) a run: the log against tasqx, git and .swarm/artifacts, through the dashboard's own rules.
@@ -547,6 +608,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                    else fail=1; echo "FAIL  $r: plugins want [$want] got [$got]${bad:+ not connected: $bad}${extra:+ unexpected: $extra}${leak:+ leaked: $leak}"; fi
                  done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | pause | resume | stop | answer ESC-ID \"<answer>\" | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | pause | resume | stop | answer ESC-ID \"<answer>\" | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac
