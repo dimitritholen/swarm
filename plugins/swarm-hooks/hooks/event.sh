@@ -123,7 +123,11 @@ case $event in
     case $SWARM_SESSION in (*-ORC-01) ;; (*) exit 0 ;; esac
     [ -f "$log" ] || exit 0
     me=$root/.swarm/orc-watch; echo $$ > "$me"; touch "$root/.swarm/chat-wakes"
-    tr=$(printf '%s' "$in" | jq -r '.transcript_path // ""'); seen=$(wc -l < "$log") stuck0=$(cat "$root/.swarm/stuck" 2>/dev/null)
+    # What it has seen: the log up to its own last event. A line logged after that, even before this watcher started,
+    # is news: counting from the watcher's start missed a `capacity` that landed a second earlier, and ORC-01 waited
+    # 20 minutes for the heartbeat (rowq run). A line it did read in its turn costs at most one extra wake.
+    tr=$(printf '%s' "$in" | jq -r '.transcript_path // ""'); stuck0=$(cat "$root/.swarm/stuck" 2>/dev/null)
+    seen=$(grep -nF "\"actor\":\"$SWARM_SESSION\"" "$log" | tail -1 | cut -d: -f1); [ -n "$seen" ] || seen=$(wc -l < "$log")
     # A turn of its own shows as a new user entry in its transcript (a prompt, a message, a tool result); Claude Code
     # still writes the end of this turn after the hook starts, so the count is taken once that has settled.
     turns() { grep -c '"type":"user"' "$tr" 2>/dev/null || echo 0; }

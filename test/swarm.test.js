@@ -684,12 +684,16 @@ test('ORC-01 inbox watcher: wakes an idle ORC-01 on what it must act on, stands 
   // Your answer lands: woken with it.
   let w = watch('iw-ORC-01', 20); later(1500, () => add({ actor: 'swarm', type: 'answer', summary: 'You answered esc-1', data: { resolves: 'esc-1', answer: 'Approve' } }));
   let r = await w; assert.equal(r.code, 2); assert.match(r.err, /swarm answer: Approve/);
+  const acts = () => add({ actor: 'iw-ORC-01', type: 'decision', summary: 'acted on it', data: { why: 'x' } });   // what a woken ORC-01 does
+  acts();
   // A worker that only printed its reply, and a stuck worker from the guard.
   w = watch('iw-ORC-01', 20); later(1500, () => fs.writeFileSync(path.join(p.dir, '.swarm/stuck'), 'iw-TST-01 waits for input\n'));
   r = await w; assert.equal(r.code, 2); assert.match(r.err, /look stuck[\s\S]*iw-TST-01 waits for input/);
+  acts();
   // ORC-01 takes a turn of its own: the watcher stands down, no double wake.
   w = watch('iw-ORC-01', 20); later(1500, () => { fs.appendFileSync(tr, '{"type":"user","message":"turn 2"}\n'); add({ actor: 'iw-QA-01', type: 'review_pass', task: '3', summary: 'PASS' }); });
   r = await w; assert.equal(r.code, 0);
+  acts();
   // A newer watcher takes over from an older one.
   const old = watch('iw-ORC-01', 20); await new Promise((ok) => setTimeout(ok, 1200)); const young = watch('iw-ORC-01', 3);
   assert.equal((await old).code, 0); r = await young;
@@ -698,6 +702,21 @@ test('ORC-01 inbox watcher: wakes an idle ORC-01 on what it must act on, stands 
   // A closed project: no wake.
   w = watch('iw-ORC-01', 20); later(1500, () => add({ actor: 'iw-ORC-01', type: 'project_close', summary: 'done' }));
   assert.equal((await w).code, 0);
+});
+
+test('ORC-01 inbox watcher: news logged after ORC-01 last acted, but before the watcher started, still wakes it', async () => {
+  const p = supervised('ir', [{ ts: iso(5), actor: 'ir-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(1), actor: 'ir-ORC-01', type: 'release', summary: 'waiting for capacity to hire reviewers', data: { session: 'ir-DEV-01' } },
+    { ts: iso(0), actor: 'swarm', type: 'capacity', summary: 'Room to hire again' }]);   // the rowq run: a second before the watcher
+  const tr = path.join(tmp(), 'transcript.jsonl'); fs.writeFileSync(tr, '{}\n');
+  const r = await new Promise((done) => {
+    const c = spawn('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh'), 'watch'], { env: Object.assign({}, p.e, {
+      CLAUDE_PROJECT_DIR: p.dir, SWARM_SESSION: 'ir-ORC-01', SWARM_WATCH_MAX: '6', SWARM_WATCH_STEP: '1', SWARM_WATCH_SETTLE: '0' }) });
+    let err = ''; c.stderr.on('data', (b) => { err += b; }); c.on('close', (code) => done({ code, err }));
+    c.stdin.end(JSON.stringify({ hook_event_name: 'Stop', transcript_path: tr }));
+  });
+  assert.equal(r.code, 2); assert.match(r.err, /swarm capacity: Room to hire again/);
+  assert.doesNotMatch(r.err, /quiet minutes/, 'woken by the news, not the heartbeat');
 });
 
 test('guard: puts each swarm session and the processes it runs at background priority, once', async () => {
@@ -1263,4 +1282,57 @@ test('stepped response: yellow never releases a worker hired a moment ago that h
   const out = run(['guard', 'throttle'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_HW: '8 8' }) }).stdout.trim();
   assert.equal(out, 'throttle 1', 'yellow, with no one to release');
   assert.doesNotMatch(p.calls(), /stop n/);
+});
+
+test('self-closing waits for an ACCEPT after the last task, and asks at most three times, 5 minutes apart, however often ORC-01 logs', () => {
+  const p = supervised('sw', [
+    { ts: iso(90), actor: 'sw-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(80), actor: 'sw-ORC-01', type: 'task_create', task: '1', summary: 'a', data: { title: 'A' } },
+    { ts: iso(70), actor: 'swarm', type: 'task_complete', task: '1', summary: 'done' },
+    { ts: iso(60), actor: 'sw-PRD-01', type: 'accept', summary: 'ACCEPT m1', data: { milestone: 'm1' } },
+    { ts: iso(50), actor: 'sw-ORC-01', type: 'task_create', task: '2', summary: 'b', data: { title: 'B' } },
+    { ts: iso(30), actor: 'swarm', type: 'task_complete', task: '2', summary: 'done' },   // m2 done, not yet accepted
+    { ts: iso(29), actor: 'sw-ORC-01', type: 'phase', summary: 'Integrate m2' }
+  ]);
+  const add = (e) => fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify(Object.assign({ ts: iso(0), task: null, summary: e.type, data: {} }, e)) + '\n');
+  p.state({ wake: Math.floor(Date.now() / 1000) - 60 });
+  assert.equal(p.tick(), '', 'the ACCEPT was for m1: m2 still waits for its acceptance');
+  add({ actor: 'sw-PRD-01', type: 'accept', data: { milestone: 'm2' } });
+  add({ actor: 'sw-ORC-01', type: 'decision', data: { why: 'saw the m2 ACCEPT' } });
+  const st = path.join(p.cfg, 'swarm/supervise/sw.json'), back = (k) => { const j = JSON.parse(fs.readFileSync(st, 'utf8')); j[k] -= 301; fs.writeFileSync(st, JSON.stringify(j)); };
+  for (let i = 1; i <= 3; i++) {
+    assert.equal(p.tick(), 'wake sw close', `ask ${i}`);
+    add({ actor: 'sw-ORC-01', type: 'decision', data: { why: 'holding' } });   // ORC-01 answers, which resets tries
+    assert.equal(p.tick(), '', 'not again within 5 minutes');
+    back('closeAt');
+  }
+  assert.equal(p.tick(), '', 'three asks, then it leaves the close to ORC-01');
+});
+
+test('guard: a stale deaf mark never stops a busy ORC-01, and one stopped for its size starts fresh at once while work is open', () => {
+  const p = supervised('dz', [
+    { ts: iso(30), actor: 'dz-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(20), actor: 'dz-ORC-01', type: 'task_create', task: '3', summary: 'c', data: { title: 'C' } },
+    { ts: iso(1), actor: 'dz-DEV-01', type: 'reply', task: '3', summary: 'DONE #3' }
+  ], { live: [{ name: 'dz-ORC-01', id: 'o1', sessionId: 'sid-dz', status: 'busy' }] });
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/calls"\n[ "$1" != stop ] || echo '[]' > "$SWARM_AGENTS"\n`);
+  p.state({ deaf: Math.floor(Date.now() / 1000) - 600 });   // left from an idle spell 10 minutes ago
+  assert.equal(p.tick(), '', 'busy: nothing');
+  fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'dz-ORC-01', id: 'o1', sessionId: 'sid-dz', status: 'idle' }]));
+  assert.equal(p.tick(), '', 'just idle without a watcher: give it 40 seconds, the old mark is gone');
+  assert.doesNotMatch(p.calls(), /^stop/m);
+  // Too large and idle, with task #3 open and nothing unseen: stopped, and started fresh straight away.
+  const q = supervised('fz', [
+    { ts: iso(30), actor: 'fz-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(20), actor: 'fz-ORC-01', type: 'task_create', task: '3', summary: 'c', data: { title: 'C' } }
+  ], { live: [{ name: 'fz-ORC-01', id: 'o1', sessionId: 'sid-fz', status: 'idle' }] });
+  const qb = q.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(qb, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${qb}/calls"\n[ "$1" != stop ] || echo '[]' > "$SWARM_AGENTS"\n`);
+  const tr = path.join(path.dirname(q.cfg), '.claude/projects/x'); fs.mkdirSync(tr, { recursive: true });
+  fs.writeFileSync(path.join(tr, 'sid-fz.jsonl'), JSON.stringify({ type: 'assistant', message: { id: 'm', usage: { input_tokens: 5, cache_read_input_tokens: 250000 } } }) + '\n');
+  fs.writeFileSync(path.join(q.dir, '.swarm/orc-watch'), String(process.pid));
+  q.state({ wake: Math.floor(Date.now() / 1000) - 60 });
+  assert.equal(q.tick(), 'orc_stop fz\nwake fz fresh');
+  assert.match(q.calls(), /You are a fresh ORC-01 session[\s\S]*restarted you fresh/);
 });

@@ -319,12 +319,14 @@ run_state() {
     | [$briefs[] | .n as $n | .at as $at
          | select(([$ev[] | select((.actor == $n and (.type | IN("reply", "delivered", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "blocked", "accept", "reject", "advice", "message")))
                                    or (.type == "release" and ((.data.session // "") | full) == $n)) | t] | max // 0) < $at)] as $owes
-    # Done: it has tasks, every one is complete, and the last acceptance verdict is ACCEPT. Since when, for the guard.
+    # Done: it has tasks, every one is complete, and an ACCEPT came after the last task was created and completed (a
+    # milestone ACCEPT with the next milestone tasks done since closed the rowq run before its last acceptance).
     | [$ev | map(select(.task != null)) | group_by(.task)[] | any(.type == "task_complete")] as $tc
     | ([$ev[] | select(.type == "accept" or .type == "reject")] | last) as $verdict
+    | ([$ev[] | select(.type == "task_create" or .type == "task_complete") | t] | max // 0) as $worked
     | { ended: any($ev[]; .type == "project_close" or .type == "stop"),
-        closable: (($tc | length) > 0 and all($tc[]; .) and $verdict.type == "accept"),
-        closableAt: ([$ev[] | select(.type == "accept" or .type == "task_complete") | t] | max // 0),
+        closable: (($tc | length) > 0 and all($tc[]; .) and $verdict.type == "accept" and ($verdict | t) >= $worked),
+        closableAt: (if $verdict then $verdict | t else 0 end),
         orcLast: $ol, last: ([$ev[] | t] | max // 0),
         # Stable lines (a time, never a running count of minutes): the inbox watcher of ORC-01 wakes it when the list changes.
         # A running session is silent only while it works or owes an answer: an idle one that answered waits, as it should.
@@ -462,11 +464,16 @@ ROWS
     # resumes it with them. That is the 2h25m a review lay unseen in the swarmtray run. Deaf for 40 s, so a watcher that is
     # just starting is not mistaken for none. And over orc-context-k it is stopped even with nothing new, because
     # the next wake then starts it fresh from tasqx and the log (swarm wake).
-    orow=$(echo "$agents" | jq -c --arg n "$p-ORC-01" '[.[] | select(.name == $n)] | last // empty')
+    orow=$(echo "$agents" | jq -c --arg n "$p-ORC-01" '[.[] | select(.name == $n)] | last // empty') fresh=''
+    # Deaf counts from when it went idle without a watcher: a mark left from an earlier idle spell stopped a busy
+    # ORC-01 the moment it went idle again, in the rowq run.
+    [ -z "$orow" ] || [ "$(echo "$orow" | jq -r '.status // ""')" = idle ] || { jq -c 'del(.deaf)' "$st" > "$st.tmp" && mv "$st.tmp" "$st"; }
+    closes=$(jq -r '.closes // 0' "$st") close_at=$(jq -r '.closeAt // 0' "$st")
     if [ -n "$orow" ] && [ "$(echo "$orow" | jq -r '.status // ""')" = idle ] && ! grep -qsx "$p" "$(held_file)" "$(paused_file)"; then
       ctx=$(ctx_of "$(echo "$orow" | jq -r '.sessionId // empty')") why=''
-      if [ "${ctx:-0}" -ge "$(orc_ctx_max)" ]; then why="its context is $((ctx / 1000))k tokens: the next wake starts it fresh"
-      elif [ "$(echo "$r" | jq .closable)" = true ] && [ $((now - $(echo "$r" | jq .closableAt))) -ge 300 ]; then why='every task is complete and accepted, and it has not closed: the next wake asks it to close'
+      if [ "${ctx:-0}" -ge "$(orc_ctx_max)" ]; then why="its context is $((ctx / 1000))k tokens: the next wake starts it fresh"; fresh=1
+      # At most three times, 5 minutes apart: unlimited, it stopped and restarted ORC-01 every 45 seconds.
+      elif [ "$(echo "$r" | jq .closable)" = true ] && [ $((now - $(echo "$r" | jq .closableAt))) -ge 300 ] && [ "$closes" -lt 3 ] && [ $((now - close_at)) -ge 300 ]; then why='every task is complete and accepted, and it has not closed: the next wake asks it to close'
       elif kill -0 "$(cat "$dir/.swarm/orc-watch" 2>/dev/null || echo x)" 2>/dev/null || [ "$(echo "$r" | jq '(.unseen | length) + (.stuck | length)')" -eq 0 ]; then
         jq -c 'del(.deaf)' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
       elif [ "$(jq -r '.deaf // 0' "$st")" = 0 ]; then jq -c --argjson t "$now" '.deaf = $t' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
@@ -487,8 +494,11 @@ ROWS
     [ "$(echo "$r" | jq .last)" -le "$w" ] || beats=0              # someone has logged: not idle
     why=''
     # Unseen replies wake it 2 minutes apart (a woken ORC-01 runs about that long), stuck workers 15 minutes apart, and a
-    # finished project, every task complete and accepted, 5 minutes apart until ORC-01 closes it.
-    if [ "$(echo "$r" | jq .closable)" = true ] && [ $((now - w)) -ge 300 ] && [ "$tries" -lt 3 ]; then why=close tries=$((tries + 1))
+    # finished project, every task complete and accepted, at most three times, 5 minutes apart, on a count of its own
+    # (ORC-01 logging resets tries). One stopped for its size starts fresh at once when work is open, rather than
+    # waiting for news or a heartbeat.
+    if [ "$(echo "$r" | jq .closable)" = true ] && [ $((now - close_at)) -ge 300 ] && [ "$closes" -lt 3 ]; then why=close closes=$((closes + 1)) close_at=$now
+    elif [ "$fresh" = 1 ] && [ "$(echo "$r" | jq '.open_tasks | length')" -gt 0 ]; then why=fresh
     elif { [ "$(echo "$r" | jq '.unseen | length')" -gt 0 ] && [ $((now - w)) -ge 120 ]; } || { [ "$(echo "$r" | jq '.stuck | length')" -gt 0 ] && [ $((now - w)) -ge 900 ]; }; then
       if [ "$tries" -ge 3 ]; then
         [ "$tries" -gt 3 ] || notify "Swarm $p: ORC-01 does not respond" "Woken 3 times, nothing logged. Open it: claude attach $p-ORC-01"
@@ -505,6 +515,7 @@ ROWS
       if [ $why = unseen ]; then msg="The swarm guard woke you: your session had ended, and these came in after your last turn:
 $(echo "$r" | jq -r '.unseen[-12:][] | "- " + .')
 Act on them, then go on with the plan.$(echo "$r" | jq -r 'if any(.unseen[]; test(" user_message msg-")) then "\nAnswer each user_message in the chat: swarm chat msg-<n> \"<reply>\"" else "" end')$(echo "$r" | jq -r 'if (.stuck | length) > 0 then "\nThese workers look stuck:\n" + (.stuck | map("- " + .) | join("\n")) else "" end')"
+      elif [ $why = fresh ]; then msg="The swarm guard restarted you fresh: the ORC-01 before you had grown too large. Go on with the plan from tasqx and the log."
       elif [ $why = close ]; then msg="The swarm guard woke you: every task is complete and the last acceptance is ACCEPT, so the project is done. Close it now (<method> step 7): the delivery summary in tasqx, swarm release for every worker still hired, then log project_close with its data."
       elif [ $why = stuck ]; then msg="The swarm guard woke you: these workers look stuck:
 $(echo "$r" | jq -r '.stuck[] | "- " + .')
@@ -512,10 +523,10 @@ A worker that waits for input needs a person: treat its task as BLOCKED and reas
       else msg="The swarm guard woke you: nothing was logged for $hb minutes and no escalation is open. Check ListAgents, tasqx and the tail of .swarm/events.jsonl for stalled workers, nudge or reassign them, and go on with the plan."; fi
       # A refused wake (ORC-01 still runs under another name) starts nothing and logs nothing: no wake happened.
       (cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" wake ORC-01 "$msg") </dev/null >/dev/null 2>&1 &&
-      SWARM_LOG=$log "$kit/bin/swarm-log" swarm wake - "Woke ORC-01: $(case $why in (unseen) echo 'replies came in after its last turn' ;; (close) echo 'every task is complete and accepted: close the project' ;; (stuck) echo "workers look stuck: $(echo "$r" | jq -r '.stuck | join(", ")')" ;; (*) echo "heartbeat after $hb quiet minutes" ;; esac)" "{\"reason\":\"$why\"}" || true
+      SWARM_LOG=$log "$kit/bin/swarm-log" swarm wake - "Woke ORC-01: $(case $why in (unseen) echo 'replies came in after its last turn' ;; (close) echo 'every task is complete and accepted: close the project' ;; (fresh) echo 'fresh start after a stop for its size' ;; (stuck) echo "workers look stuck: $(echo "$r" | jq -r '.stuck | join(", ")')" ;; (*) echo "heartbeat after $hb quiet minutes" ;; esac)" "{\"reason\":\"$why\"}" || true
       echo "wake $p $why"; w=$now
     fi
-    jq -c --argjson w "$w" --argjson t "$tries" --argjson b "$beats" '.wake = $w | .tries = $t | .beats = $b' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
+    jq -c --argjson w "$w" --argjson t "$tries" --argjson b "$beats" --argjson c "$closes" --argjson ca "$close_at" '.wake = $w | .tries = $t | .beats = $b | .closes = $c | .closeAt = $ca' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
   done < "$rf"
   for p in $done_list; do unregister_project "$p"; done; }
 # The stepped response: what the guard does about strain, one step at a time. Up a level when the last 15 seconds are
