@@ -550,11 +550,14 @@ throttle_step() {
     case $step in
       1) # release the worker idle longest
         pick=$(agents_json | jq -r --argjson now "$now" '[.[] | select((.name // "") | test("-[A-Z][A-Z0-9]*-[0-9]+$") and (test("-ORC-[0-9]+$") | not))
-                 | select(.status == "idle" and .state != "blocked")] | sort_by(.startedAt) | .[] | "\(.name) \(.pid // "") \(.sessionId // "")"' |
-          while read -r nm pid sid; do
+                 | select(.status == "idle" and .state != "blocked")] | sort_by(.startedAt) | .[] | "\(.name) \((.startedAt // 0) / 1000 | floor) \(.pid // "") \(.sessionId // "")"' |
+          while read -r nm st pid sid; do
             p=${nm%-*-*}; d=$(awk -F'\t' -v p="$p" '$1 == p { print $2 }' "$(projects_file)" 2>/dev/null | tail -1)
             last=$(jq -r --arg n "$nm" 'select(.actor == $n) | .ts' "$d/.swarm/events.jsonl" 2>/dev/null | tail -1)
             l=$(echo "\"${last:-1970-01-01T00:00:00Z}\"" | jq 'sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null || echo 0)
+            # Idle since its last event, or since it started: one hired a moment ago has logged nothing yet, and was
+            # released 19 s after its hire as if idle since 1970.
+            [ "$st" -le "$l" ] || l=$st
             [ $(( now - l )) -lt 300 ] || { echo "$nm $pid $sid $p"; break; }
           done)
         if [ -n "$pick" ]; then set -- $pick

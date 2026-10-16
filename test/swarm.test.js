@@ -1246,3 +1246,13 @@ test('self-closing: every task complete and ACCEPT wakes ORC-01 to close; after 
   assert.deepEqual(JSON.parse(fs.readFileSync(p.e.SWARM_AGENTS, 'utf8')).map((a) => a.name), ['other-DEV-01'], 'another project is left alone');
   assert.doesNotMatch(p.calls(), /stop x1/);
 });
+
+test('stepped response: yellow never releases a worker hired a moment ago that has logged nothing yet', () => {
+  const p = supervised('fh', [{ ts: iso(30), actor: 'fh-ORC-01', type: 'project_start', summary: 'go' }],
+    { live: [{ name: 'fh-ORC-01', id: 'o', status: 'busy', startedAt: 1 }, { name: 'fh-PLN-01', id: 'n', sessionId: 'sn', status: 'idle', state: 'working', startedAt: Date.now() - 19000 }] });
+  const cfgDir = path.join(p.cfg, 'swarm');
+  fs.writeFileSync(path.join(cfgDir, 'resources.jsonl'), Array.from({ length: 13 }, (_, i) => JSON.stringify({ ts: new Date(Date.now() - (60 - i * 5) * 1000).toISOString().replace(/\.\d+Z$/, 'Z'), lvl: 2, swapRate: 2245, swapMB: 6000, load: 11, cpus: 8, free: 30 })).join('\n') + '\n');
+  const out = run(['guard', 'throttle'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_HW: '8 8' }) }).stdout.trim();
+  assert.equal(out, 'throttle 1', 'yellow, with no one to release');
+  assert.doesNotMatch(p.calls(), /stop n/);
+});
