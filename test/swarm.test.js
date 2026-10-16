@@ -1159,3 +1159,17 @@ test('idempotency: one task_complete per task, one brief per task unless a reass
   assert.ok(out.issues.includes('tasks completed more than once: #8 (2x)'), out.issues.join('\n'));
   assert.ok(out.issues.includes('tasks briefed more than once without a reassign: #8 (2x)'), out.issues.join('\n'));
 });
+
+test('swarm verify knows every event type and actor the kit itself writes', () => {
+  const src = fs.readFileSync(swarm, 'utf8'), v = fs.readFileSync(path.join(kit, 'test/verify-run.js'), 'utf8');
+  const kitTypes = /const KIT = '([^']+)'/.exec(v)[1].split(' ');
+  const written = [...src.matchAll(/swarm-log" swarm ([a-z_]+)/g)].map((m) => m[1]).concat('pause resume stop'.split(' '));   // "$1", "$2": pause|resume|stop
+  assert.ok(written.length >= 12);
+  assert.deepEqual(written.filter((t) => !kitTypes.includes(t)), [], 'every type bin/swarm logs as swarm is known to verify');
+  const dir = path.join(tmp(), 'kv'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true });
+  const ev = (actor, type, data) => JSON.stringify({ ts: '2026-10-16T08:00:00Z', actor, type, task: /task_complete|gate/.test(type) ? '1' : null, summary: type, data: data || {} });
+  fs.writeFileSync(path.join(dir, '.swarm/events.jsonl'), [ev('kv-ORC-01', 'project_start'), ...[...new Set(written)].map((t) => ev('swarm', t)),
+    ev('kv-DEV-01', 'waiting'), ev('kv-DEV-01', 'reply'), ev('kv-DEV-01', 'ask_closed'), ev('kv-ORC-01', 'chat', { re: 'msg-1' })].join('\n') + '\n');
+  const out = JSON.parse(spawnSync('node', [path.join(kit, 'test/verify-run.js'), dir], { encoding: 'utf8' }).stdout);
+  assert.ok(!out.issues.some((i) => /unknown event types|actors without prefix/.test(i)), out.issues.join('\n'));
+});
