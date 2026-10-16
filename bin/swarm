@@ -279,7 +279,7 @@ A worker that waits for input needs a person: treat its task as BLOCKED and reas
 resume_all() { pf=$(paused_file); [ -s "$pf" ] || return 0
   while read -r s; do signal_swarm CONT "$s"; guard_log "$s" resume "Resumed: the guard stopped"; done < "$pf"; : > "$pf"; }
 worker_flags() {
-  cu=0 dirs="" ids="" mcp="$kit/plugins/mcp.json"
+  cu=0 dirs="" ids="" pmcp="" mcp="$kit/plugins/mcp.json"
   for p in $(manifest_entries "$1"); do
     case $p in
       computer-use) cu=1 ;;
@@ -287,7 +287,9 @@ worker_flags() {
       # Marketplace plugins are switched on by id in --settings; a --plugin-dir load would name them after their cache folder.
       *@*) ids="$ids $p"
            jq -e --arg p "$p" '.plugins[$p]' ~/.claude/plugins/installed_plugins.json >/dev/null 2>&1 || echo "swarm: $p is not installed, run: swarm install" >&2 ;;
-      *) dirs="$dirs --plugin-dir $kit/plugins/$p" ;;
+      *) dirs="$dirs --plugin-dir $kit/plugins/$p"
+         # A vendored plugin's own MCP servers, as Claude Code names their tools, for the dontAsk allow list.
+         [ ! -f "$kit/plugins/$p/.mcp.json" ] || pmcp="$pmcp $(jq -r --arg p "$p" '(.mcpServers // .) | keys[] | "mcp__plugin_\($p)_\(.)"' "$kit/plugins/$p/.mcp.json" | tr '\n' ' ')" ;;
     esac
   done
   # shellcheck disable=SC2086 # one id per argument
@@ -297,22 +299,36 @@ worker_flags() {
   # the network stays open under bypassPermissions. swarm and tasqx run outside it (they keep machine-wide state), and
   # ORC-01 is never sandboxed: its hire command is a $(...), which the sandbox keeps inside.
   sb=$(cfg_get sandbox); case $1 in (*ORC-*) sb='' ;; esac
-  settings=$(jq -c --arg n "$(full_name "$1")" --arg rw "$(command -v sccache || true)" --arg sb "$sb" \
+  # The permission mode: bypassPermissions by default; `swarm config permissions dontAsk` is Claude Code's unattended
+  # mode instead, where the tools below run and anything else that would ask a person is denied, so a background session
+  # never waits on a prompt.
+  pm=$(cfg_get permissions); [ "$pm" = dontAsk ] || pm=bypassPermissions
+  settings=$(jq -c --arg n "$(full_name "$1")" --arg rw "$(command -v sccache || true)" --arg sb "$sb" --arg pm "$pm" --arg pmcp "$pmcp" \
     '. + {enabledPlugins: ($ARGS.positional | map({(.): true}) | add // {}), env: ({SWARM_SESSION: $n} + if $rw != "" then {RUSTC_WRAPPER: $rw} else {} end)}
      + if $sb == "1" then {sandbox: {enabled: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false,
          excludedCommands: ["swarm *", "tasqx *"],
-         filesystem: {allowWrite: ["~/.cargo", "~/.rustup", "~/.npm", "~/.cache", "~/Library/Caches", "~/.gradle", "~/go"]}}} else {} end' "$kit/plugins/settings.json" --args $ids | sed 's/ /\\u0020/g')   # a space would split the flag
+         filesystem: {allowWrite: ["~/.cargo", "~/.rustup", "~/.npm", "~/.cache", "~/Library/Caches", "~/.gradle", "~/go"]}}} else {} end
+     + if $pm == "dontAsk" then {permissions: {allow: (["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Skill", "Task", "Agent",
+         "SendMessage", "ListAgents", "mcp__tasqx", "mcp__context7", "mcp__playwright", "mcp__computer-use"] + ($pmcp | split(" ") | map(select(. != ""))))}} else {} end' "$kit/plugins/settings.json" --args $ids | sed 's/ /\\u0020/g')   # a space would split the flag
   # --disallowedTools and --mcp-config take several values, so each is followed by another flag that ends it.
   [ $cu = 1 ] || printf -- '--disallowedTools mcp__computer-use '
-  echo "--mcp-config $mcp --setting-sources project,local --settings $settings --no-chrome$dirs"
+  # Without its settings a session would load the user's whole setup: fail the hire with a flag claude rejects.
+  [ -n "$settings" ] || { echo "swarm: could not build the session settings" >&2; echo "--refused-by-swarm"; return 1; }
+  echo "--mcp-config $mcp --setting-sources project,local --settings $settings --permission-mode $pm --no-chrome$dirs"
 }
 # Per-project entries in ~/.claude.json: trust the folder (a background session cannot show the trust prompt), and switch
 # on computer-use, a built-in server that worker_flags denies per role.
-# ponytail: a running Claude session can rewrite ~/.claude.json and drop this; start re-applies it every time.
+# ponytail: a running Claude session can rewrite ~/.claude.json and drop this; start, every hire and every wake re-apply it.
+# Claude Code offers no supported way to trust a folder ahead of time, so this edits its own file. It writes only when
+# the entry is missing, which leaves another Claude process's concurrent change alone, and replaces the file in one
+# rename, so a Claude process never reads it half written.
 prepare_project() {
-  dir=$(pwd -P) tmp=$(mktemp)
-  jq --arg d "$dir" '.projects[$d].hasTrustDialogAccepted = true | .projects[$d].enabledMcpServers = ((.projects[$d].enabledMcpServers // []) + ["computer-use"] | unique)' ~/.claude.json > "$tmp" && cat "$tmp" > ~/.claude.json
-  rm -f "$tmp"
+  dir=$(pwd -P) f=$HOME/.claude.json
+  ! jq -e --arg d "$dir" '.projects[$d] | .hasTrustDialogAccepted == true and ((.enabledMcpServers // []) | index("computer-use"))' "$f" >/dev/null 2>&1 || return 0
+  tmp=$(mktemp "$f.swarm.XXXXXX")
+  if jq --arg d "$dir" '.projects[$d].hasTrustDialogAccepted = true | .projects[$d].enabledMcpServers = ((.projects[$d].enabledMcpServers // []) + ["computer-use"] | unique)' "$f" > "$tmp"; then
+    chmod "$(stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f")" "$tmp" 2>/dev/null || true; mv "$tmp" "$f"
+  else rm -f "$tmp"; fi
 }
 # Info block for start and dashboard, in the dashboard's dark palette plus the logo's clay. Plain when not a terminal or NO_COLOR is set.
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -355,7 +371,7 @@ start() {
   # Any words after `swarm` (or `swarm start`) become ORC-01's first message: the project idea.
   idea=${*:-}
   # shellcheck disable=SC2046 # worker_flags is meant to split into flags
-  set -- $(worker_flags ORC-01) -n "$prefix-ORC-01" --permission-mode bypassPermissions \
+  set -- $(worker_flags ORC-01) -n "$prefix-ORC-01" \
     --append-system-prompt "$(cat "$kit/prompts/ORC-01.md")
 <session_prefix>$prefix</session_prefix>"
   [ -z "$idea" ] || set -- "$@" "$idea"
@@ -504,8 +520,11 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                    max-agents|min-free-mem|pause-free-mem|playwright-slots|heartbeat-min|sandbox)
                      case "${2:-}" in (''|*[!0-9]*) echo "usage: swarm config $1 N" >&2; exit 1 ;; esac
                      cfg_set "$1" "$2" "$gcfg" ;;
+                   permissions)
+                     case "${2:-}" in (bypassPermissions|dontAsk) ;; (*) echo "usage: swarm config permissions bypassPermissions|dontAsk" >&2; exit 1 ;; esac
+                     cfg_set "$1" "$2" "$gcfg" ;;
                    '') ;;
-                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N | heartbeat-min N | sandbox 0|1]" >&2; exit 1 ;;
+                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N | heartbeat-min N | sandbox 0|1 | permissions bypassPermissions|dontAsk]" >&2; exit 1 ;;
                  esac
                  max=$(cfg_get max-agents) pw=$(cfg_file_get playwright-slots "$gcfg" || true)
                  box_head config
@@ -513,6 +532,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  box_row running "$(running_workers) workers on this machine"
                  box_row memory "$(mem_free)% free · hire at $(min_free)%+ · pause under $(pause_free)%"
                  box_row playwright "${pw:-2} slots$([ "${pw:-2}" -gt 0 ] || echo ' (no limit)')"
+                 box_row permissions "$([ "$(cfg_get permissions)" = dontAsk ] && echo 'dontAsk: what would ask a person is denied' || echo bypassPermissions)"
                  box_row sandbox "$([ "$(cfg_get sandbox)" = 1 ] && echo "on: Bash runs in Claude Code's sandbox" || echo off)"
                  box_row paused "$(cat "$(paused_file)" "$(held_file)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' | grep . || echo none)"
                  box_row watching "$(cut -f1 "$(projects_file)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' | grep . || echo none) · heartbeat $(cfg_file_get heartbeat-min "$gcfg" || echo 20) min"
@@ -616,6 +636,24 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
   verify)        # After (or during) a run: the log against tasqx, git and .swarm/artifacts, through the dashboard's own rules.
                  command -v tasqx >/dev/null && tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1 || true
                  exec node "$kit/test/verify-run.js" . ;;
+  worktree)      # swarm worktree <task-id>: the task's git worktree, made one way for every worker, from the repo root on branch
+                 # task/<id>, with the untracked files a build needs copied in: what .worktreeinclude names (Claude Code's
+                 # convention, gitignore syntax), else every .env* file. Prints its path. Again for the same task: the same path.
+                 case "${2:-}" in (''|*[!0-9A-Za-z_-]*) echo "usage: swarm worktree <task-id>" >&2; exit 1 ;; esac
+                 root=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||') && [ -n "$root" ] || { echo "swarm: not in a git repository" >&2; exit 1; }
+                 wt=$root/.claude/worktrees/task-$2
+                 if [ ! -d "$wt" ]; then
+                   if git -C "$root" rev-parse -q --verify "refs/heads/task/$2" >/dev/null; then git -C "$root" worktree add -q "$wt" "task/$2"
+                   else git -C "$root" worktree add -q "$wt" -b "task/$2"; fi
+                   if [ -f "$root/.worktreeinclude" ]; then set -- --exclude-from="$root/.worktreeinclude"; else set -- -x '.env*'; fi
+                   git -C "$root" ls-files --others --ignored "$@" | grep -v '^\.claude/' | while IFS= read -r f; do
+                     mkdir -p "$wt/$(dirname "$f")" && cp -p "$root/$f" "$wt/$f"; done
+                 fi
+                 echo "$wt" ;;
+  test-cmd)      # swarm test-cmd ["<command>"|off]: the project's test command. The Stop hook in plugins/swarm-hooks runs it in
+                 # the task's worktree before a worker's turn may end on DONE #<id>, and sends the worker back while it fails.
+                 case "${2:-}" in (off) cfg_set test-cmd '' "$pcfg" ;; ('') ;; (*) cfg_set test-cmd "$2" "$pcfg" ;; esac
+                 cfg_file_get test-cmd "$pcfg" | grep . || echo "no test command: swarm test-cmd \"<command>\"" ;;
   worker-flags)  [ -n "${2:-}" ] || { echo "usage: swarm worker-flags <SESSION>" >&2; exit 1; }
                  # A refused hire prints an option claude does not know, so the $(...) in ORC-01's hire command fails the
                  # start instead of starting a session with no flags, which would load the user's whole personal setup.
@@ -663,6 +701,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | pause | resume | stop | answer ESC-ID \"<answer>\" | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

@@ -498,3 +498,54 @@ test('worker-flags: sccache for Rust builds when installed, the sandbox for work
   run(['wake', 'ORC-01', 'hi'], { cwd: p.dir, env: Object.assign({}, p.e, { ANTHROPIC_API_KEY: 'sk-test', SWARM_API_KEY: '1' }) });
   assert.equal(p.calls(), 'key=none\nkey=sk-test\n');
 });
+
+test('swarm worktree: one way to make a task worktree, with the untracked files the build needs; the same path again', () => {
+  const repo = path.join(tmp(), 'wt');
+  fs.mkdirSync(repo); const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+  git('init', '-q'); fs.writeFileSync(path.join(repo, '.gitignore'), '.env*\nlocal.toml\n'); git('add', '.'); git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'i');
+  fs.writeFileSync(path.join(repo, '.env.local'), 'KEY=1'); fs.writeFileSync(path.join(repo, 'local.toml'), 'x=1');
+  const wt = (id) => run(['worktree', id], { cwd: repo, env: env(tmp()) });
+  const out = wt('7').stdout.trim();
+  assert.equal(fs.realpathSync(out), fs.realpathSync(path.join(repo, '.claude/worktrees/task-7')));
+  assert.equal(fs.readFileSync(path.join(out, '.env.local'), 'utf8'), 'KEY=1');
+  assert.ok(!fs.existsSync(path.join(out, 'local.toml')), 'only .env* without a .worktreeinclude');
+  assert.match(git('branch'), /task\/7/);
+  assert.equal(wt('7').stdout.trim(), out, 'the same worktree again');
+  fs.writeFileSync(path.join(repo, '.worktreeinclude'), 'local.toml\n');
+  assert.ok(fs.existsSync(path.join(wt('8').stdout.trim(), 'local.toml')), '.worktreeinclude decides');
+  assert.equal(wt('../x').status, 1);
+});
+
+test('swarm-hooks: a DONE cannot end the turn while the project test command fails in the task worktree', () => {
+  const p = supervised('sg2', [{ ts: iso(1), actor: 'sg2-ORC-01', type: 'project_start', summary: 'go' }]);
+  const stop = (msg) => spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')],
+    { input: JSON.stringify({ hook_event_name: 'Stop', last_assistant_message: msg }), encoding: 'utf8', env: Object.assign({}, p.e, { CLAUDE_PROJECT_DIR: p.dir, SWARM_SESSION: 'sg2-DEV-01' }) });
+  assert.equal(stop('DONE #4').status, 0, 'no test command: no gate');
+  run(['test-cmd', 'test -f ok || { echo "1 failing: parser"; exit 1; }'], { cwd: p.dir, env: p.e });
+  fs.mkdirSync(path.join(p.dir, '.claude/worktrees/task-5'), { recursive: true });
+  const r = stop('All checks met.\nDONE #5');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /tests fail in \S+task-5 .* #5 is not done[\s\S]*1 failing: parser/);
+  assert.equal(stop('BLOCKED #5: needs a key').status, 0, 'only DONE is gated');
+  fs.writeFileSync(path.join(p.dir, '.claude/worktrees/task-5/ok'), '');
+  assert.equal(stop('DONE #5').status, 0, 'passes in the task worktree');
+  assert.deepEqual(p.log().filter((x) => x.type === 'reply').map((x) => x.summary), ['DONE #4', 'BLOCKED #5: needs a key', 'DONE #5'], 'a blocked DONE is not logged as a reply');
+  assert.match(run(['test-cmd'], { cwd: p.dir, env: p.e }).stdout, /test -f ok/);
+});
+
+test('worker-flags: the permission mode comes from swarm config; dontAsk allows the kit\'s tools; the trust edit writes only when needed', () => {
+  const p = supervised('sp', [{ ts: iso(1), actor: 'sp-ORC-01', type: 'project_start', summary: 'go' }]);
+  const flags = (s) => run(['worker-flags', s], { cwd: p.dir, env: p.e }).stdout;
+  assert.match(flags('DEV-01'), /--permission-mode bypassPermissions /);
+  run(['config', 'permissions', 'dontAsk'], { cwd: p.dir, env: p.e });
+  const f = flags('MOB-01');
+  assert.match(f, /--permission-mode dontAsk /);
+  const allow = JSON.parse(/--settings (\S+)/.exec(f)[1]).permissions.allow;
+  for (const t of ['Bash', 'Edit', 'SendMessage', 'mcp__tasqx', 'mcp__context7']) assert.ok(allow.includes(t), t);
+  assert.ok(allow.some((t) => t.startsWith('mcp__plugin_mobile_')), 'a vendored plugin\'s MCP server');
+  assert.equal(run(['config', 'permissions', 'yolo'], { cwd: p.dir, env: p.e }).status, 1);
+  const cj = path.join(p.e.HOME, '.claude.json'), ino = fs.statSync(cj).ino;
+  flags('DEV-01');
+  assert.equal(fs.statSync(cj).ino, ino, 'already trusted: the file is not rewritten');
+  assert.equal(JSON.parse(fs.readFileSync(cj, 'utf8')).projects[fs.realpathSync(p.dir)].hasTrustDialogAccepted, true);
+});

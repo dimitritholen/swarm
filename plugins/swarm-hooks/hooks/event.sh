@@ -3,6 +3,7 @@
 # may never report itself:
 #   Notification (a permission prompt or an MCP dialog: the session waits on a person)   -> waiting
 #   Stop whose last message holds a swarm reply line (DONE|BLOCKED|PASS|FAIL|MERGED #id)  -> reply
+#     (a DONE first has to pass the project's test command, when `swarm test-cmd` set one)
 # The guard notifies you of each waiting event and hands both to an ended ORC-01, so a dialog or a reply the worker only
 # printed no longer stalls the swarm. And it denies what no swarm session may do, even under bypassPermissions
 # (PreToolUse): git push, sudo, rm -r on a path outside the project, and a file edit outside the project or a temp folder.
@@ -46,8 +47,19 @@ case $(printf '%s' "$in" | jq -r '.hook_event_name // ""') in
     SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" waiting - "Waiting on a person: $(printf '%s' "$in" | jq -r '.message // "needs input"')" \
       "$(printf '%s' "$in" | jq -c '{kind: .notification_type, message}')" ;;
   Stop)
-    [ -f "$log" ] || exit 0
     r=$(printf '%s' "$in" | jq -r '.last_assistant_message // ""' | grep -m1 -E '^(DONE|BLOCKED|PASS|FAIL|MERGED) #[0-9]+') || exit 0
-    SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" reply "$(echo "$r" | sed -E 's/^[A-Z]+ #([0-9]+).*/\1/')" "$r" "$(jq -cn --arg t "$r" '{text: $t}')" ;;
+    id=$(echo "$r" | sed -E 's/^[A-Z]+ #([0-9]+).*/\1/')
+    # A DONE is not done while the project's tests fail (swarm test-cmd): run them in the task's worktree and send the
+    # worker back with the failures. Claude Code ends the turn anyway after 8 blocks in a row without a tool call.
+    cmd=$(awk '$1 == "test-cmd" { sub(/^[^ ]+ */, ""); print }' "$root/.swarm/config" 2>/dev/null)
+    case $r in (DONE*) if [ -n "$cmd" ]; then
+      d=$root/.claude/worktrees/task-$id; [ -d "$d" ] || d=$root
+      out=$(cd "$d" && sh -c "$cmd" 2>&1) || {
+        printf 'swarm-hooks: the project tests fail in %s (%s), so #%s is not done. Fix them, then reply DONE #%s again, or BLOCKED #%s with the reason. Last lines:\n%s\n' \
+          "$d" "$cmd" "$id" "$id" "$id" "$(printf '%s' "$out" | tail -20)" >&2
+        exit 2; }
+    fi ;; esac
+    [ -f "$log" ] || exit 0
+    SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" reply "$id" "$r" "$(jq -cn --arg t "$r" '{text: $t}')" ;;
 esac
 exit 0

@@ -14,7 +14,7 @@
       }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/event.sh\"", "timeout": 10 }] }
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/event.sh\"", "timeout": 900 }] }
     ]
   }
 }
