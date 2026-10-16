@@ -760,3 +760,36 @@ test('heavy slots: the hook routes builds and tests through swarm heavy, which w
   assert.ok(Date.now() - t0 >= 1400, 'it ran only after the first freed its slot');
   await new Promise((ok) => first.on('close', ok));
 });
+
+test('stepped response: yellow releases the longest-idle worker, orange freezes the heaviest build, red pauses the newest worker; calm undoes it step by step', async () => {
+  const kids = ['orc', 'dev', 'qa', 'fed'].map(() => spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' }));
+  const p = supervised('tt', [{ ts: iso(30), actor: 'tt-ORC-01', type: 'project_start', summary: 'go' }, { ts: iso(20), actor: 'tt-DEV-01', type: 'delivered', task: '1', summary: 'done' }],
+    { live: [['ORC-01', 0, 'busy'], ['DEV-01', 1, 'idle'], ['QA-01', 2, 'busy'], ['FED-01', 3, 'busy']].map(([r, i, st]) => ({ name: 'tt-' + r, id: 'i' + i, pid: kids[i].pid, sessionId: 's' + i, state: 'working', status: st, startedAt: i + 1 })) });
+  const e = Object.assign({}, p.e, { SWARM_HW: '8 8' }), cfgDir = path.join(p.cfg, 'swarm');
+  const rec = (swapRate, load, lvl) => fs.writeFileSync(path.join(cfgDir, 'resources.jsonl'), Array.from({ length: 13 }, (_, i) => JSON.stringify({ ts: new Date(Date.now() - (60 - i * 5) * 1000).toISOString().replace(/\.\d+Z$/, 'Z'), lvl: lvl || 2, swapRate, swapMB: 6000, load, cpus: 8, free: 30 })).join('\n') + '\n');
+  const tf = path.join(cfgDir, 'throttle.json');
+  const step = () => { if (fs.existsSync(tf)) { const t = JSON.parse(fs.readFileSync(tf, 'utf8')); t.changed -= 40; fs.writeFileSync(tf, JSON.stringify(t)); } return run(['guard', 'throttle'], { cwd: p.dir, env: e }).stdout.trim(); };
+  const build = spawn(swarm, ['heavy', 'sh', '-c', 'sleep 60 & wait'], { env: e, stdio: 'ignore' });
+  await new Promise((ok) => setTimeout(ok, 800));
+  try {
+    rec(10, 3); assert.equal(step(), '', 'calm: nothing');
+    rec(600, 3); assert.equal(step(), 'throttle 1 release tt-DEV-01', 'yellow: the idle worker, not a busy one');
+    assert.match(p.calls(), /stop i1/);
+    rec(1500, 3); assert.equal(step(), 'throttle 2 freeze heavy.0');
+    assert.equal(state(build.pid), 'T', 'the build is frozen');
+    rec(1500, 3, 4); assert.equal(step(), 'throttle 3 pause tt-FED-01', 'red: the newest worker');
+    assert.equal(state(kids[3].pid), 'T'); assert.notEqual(state(kids[0].pid), 'T', 'ORC-01 runs on');
+    const th = p.log().filter((x) => x.type === 'throttle').map((x) => x.data.action);
+    assert.deepEqual(th, ['release', 'freeze', 'pause']);
+    assert.match(p.notes(), /Swarm paused tt-FED-01/);
+    rec(10, 3); assert.equal(step(), 'calm 2'); assert.notEqual(state(kids[3].pid), 'T', 'the paused worker resumes first');
+    assert.equal(state(build.pid), 'T', 'the build stays frozen one more step');
+    assert.equal(step(), 'calm 1'); assert.notEqual(state(build.pid), 'T');
+    assert.equal(step(), 'calm 0');
+    assert.deepEqual(JSON.parse(fs.readFileSync(tf, 'utf8')).actions, []);
+  } finally {
+    run(['guard', 'throttle'], { cwd: p.dir, env: e });
+    for (const c of [...kids, build]) { const sub = spawnSync('pgrep', ['-P', String(c.pid)], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean);
+      [...sub.map(Number), c.pid].forEach((q) => { try { process.kill(q, 'SIGCONT'); process.kill(q, 'SIGKILL'); } catch (x) {} }); }
+  }
+});

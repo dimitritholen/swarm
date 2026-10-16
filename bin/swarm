@@ -79,7 +79,7 @@ record_resources() {
   top=$(ps -axo rss=,pcpu=,comm= 2>/dev/null | awk '{ n = $3; sub(".*/", "", n); m[n] += $1; c[n] += $2; k[n]++ }
         END { for (x in m) printf "%d\t%.1f\t%d\t%s\n", m[x] / 1024, c[x], k[x], x }' | sort -rn | head -6 |
         jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {n: .[3], mb: (.[0] | tonumber), cpu: (.[1] | tonumber), k: (.[2] | tonumber)})')
-  sense | jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson top "${top:-[]}" '{ts: $ts} + . + {top: $top}' >> "$f"
+  sense | jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson top "${top:-[]}" --argjson th "$(jq -c '{level, n: (.actions | length)}' "$(throttle_file)" 2>/dev/null || echo null)" '{ts: $ts} + . + {top: $top, throttle: $th}' >> "$f"
   if [ "$(wc -c < "$f")" -gt 4000000 ]; then tail -n "$(( $(wc -l < "$f") / 2 ))" "$f" > "$f.tmp" && mv "$f.tmp" "$f"; fi; }
 # Background priority for the swarm's own work, so your apps get the CPU and the disk first: macOS's background policy
 # (taskpolicy -b: lower CPU priority, throttled disk and network I/O), on Linux nice 10 and idle I/O. The claude daemon
@@ -123,9 +123,9 @@ worker_budget() { m=$(cfg_get max-agents); [ -z "$m" ] || { echo "$m"; return; }
 # busy swarm macOS sat at level 2 (warning) in 1488 of 1490 readings, calm or not, while the swap-out rate (p50 0,
 # p99 1944 pages/s) and the load (up to 16 on 8 cores, while rustc built) told the busy minutes apart. Level 4
 # (critical) is red at once. No reading in the last 30 seconds (no guard running) is green: there is nothing to go on.
-strain() { f=$(dirname "$gcfg")/resources.jsonl
-  tail -n 12 "$f" 2>/dev/null | jq -sc --arg now "$(date -u +%s)" '
-    map(select((.ts | fromdateiso8601) > ($now | tonumber) - 60)) as $r
+strain() { f=$(dirname "$gcfg")/resources.jsonl w=${1:-60}
+  tail -n "$(( w / 5 + 2 ))" "$f" 2>/dev/null | jq -sc --arg now "$(date -u +%s)" --argjson w "$w" '
+    map(select((.ts | fromdateiso8601) > ($now | tonumber) - $w)) as $r
     | if ($r | length) == 0 or ($r[-1].ts | fromdateiso8601) < ($now | tonumber) - 30 then {state: "green", known: false}
       else (($r | map(.swapRate) | add) / ($r | length)) as $swap | (($r | map(.load / .cpus) | add) / ($r | length)) as $load
         | {swap: ($swap | floor), load: ($load * 100 | round / 100), lvl: ($r | map(.lvl) | max), known: true}
@@ -326,7 +326,7 @@ supervise_tick() {
       SWARM_LOG=$log "$kit/bin/swarm-log" swarm capacity - "Room to hire again" '{}' || true; echo "capacity $p"
     fi
     # The workers that look stuck, for ORC-01's inbox watcher (plugins/swarm-hooks): written only when it changes.
-    sl=$(echo "$r" | jq -r '.stuck[]'); [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"
+    sl=$(echo "$r" | jq -r '.stuck[]'); [ "$(jq -r '.level // 0' "$(throttle_file)" 2>/dev/null || echo 0)" -lt 2 ] || sl=''   # throttled: frozen workers are silent by design [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"
     for t in $(echo "$r" | jq -c '.ready[]'); do
       id=$(echo "$t" | jq -r .task)
       tasqx done "$id" >/dev/null 2>&1 || continue
@@ -367,7 +367,87 @@ A worker that waits for input needs a person: treat its task as BLOCKED and reas
     jq -c --argjson w "$w" --argjson t "$tries" --argjson b "$beats" '.wake = $w | .tries = $t | .beats = $b' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
   done < "$rf"
   for p in $done_list; do unregister_project "$p"; done; }
-resume_all() { pf=$(paused_file); [ -s "$pf" ] || return 0
+# The stepped response: what the guard does about strain, one step at a time. Up a level when the last 15 seconds are
+# worse than the current level (at most every 15 s), the same step again while they stay that bad (every 30 s), and
+# one step undone at a time once the last minute is calmer (every 30 s), so it neither flaps nor lets go too early.
+#   yellow  release the worker idle longest (at least 5 minutes, not one waiting on the user): it holds memory doing
+#           nothing, and ORC-01 wakes it with its context when it needs it (swarm wake)
+#   orange  freeze the heaviest build or browser run (the processes holding a heavy or playwright slot)
+#   red     pause the newest worker, ORC-01 never, even when only one swarm runs
+# Each step goes to its project's log as `throttle` and to throttle.json; a red step notifies you. While a swarm is
+# throttled the guard reports no stuck workers (a frozen worker is silent by design), and a guard that stops resumes
+# everything it froze or paused.
+throttle_file() { echo "$(dirname "$gcfg")/throttle.json"; }
+throttle_log() { # PROJECT-PREFIX ACTION SUMMARY JSON: a throttle event in that project's log
+  d=$(awk -F'\t' -v p="$1" '$1 == p { print $2 }' "$(projects_file)" 2>/dev/null | tail -1)
+  [ -z "$d" ] || [ ! -d "$d/.swarm" ] || SWARM_LOG="$d/.swarm/events.jsonl" "$kit/bin/swarm-log" swarm throttle - "$3" "$4" || true; }
+slot_groups() { # the slot files held right now, each with the pids holding it (a build's whole tree inherits the fd)
+  for sf in "$(dirname "$gcfg")"/slots/heavy.* "$(dirname "$gcfg")"/slots/playwright.*; do
+    [ -f "$sf" ] || continue
+    pids=$(lsof -t "$sf" 2>/dev/null | sort -un | tr '\n' ' ')
+    [ -z "$pids" ] || printf '%s\t%s\t%s\n' "$(basename "$sf")" "$(ps -o rss= -p "$(echo $pids | tr ' ' ',')" 2>/dev/null | awk '{ t += $1 } END { print int(t / 1024) }')" "$pids"
+  done; }
+throttle_step() {
+  tf=$(throttle_file); [ -s "$tf" ] || echo '{"level":0,"changed":0,"actions":[]}' > "$tf"
+  t=$(cat "$tf"); now=$(date +%s); rank() { case $1 in (red) echo 3 ;; (orange) echo 2 ;; (yellow) echo 1 ;; (*) echo 0 ;; esac; }
+  short=$(strain 15) long=$(strain 60)
+  up=$(rank "$(echo "$short" | jq -r .state)") calm=$(rank "$(echo "$long" | jq -r .state)")
+  lvl=$(echo "$t" | jq .level) ago=$(( now - $(echo "$t" | jq .changed) )) n=$(echo "$t" | jq '.actions | length')
+  why=$(echo "$short" | jq -r 'if .known then "swapping \(.swap) pages/s, load \(.load) per core" else "" end')
+  if { [ "$up" -gt "$lvl" ] && [ "$ago" -ge 15 ]; } || { [ "$up" -ge 1 ] && [ "$up" -eq "$lvl" ] && [ "$ago" -ge 30 ]; }; then
+    step=$(( up > lvl ? lvl + 1 : lvl )); act=''
+    case $step in
+      1) # release the worker idle longest
+        pick=$(agents_json | jq -r --argjson now "$now" '[.[] | select((.name // "") | test("-[A-Z][A-Z0-9]*-[0-9]+$") and (test("-ORC-[0-9]+$") | not))
+                 | select(.status == "idle" and .state != "blocked")] | sort_by(.startedAt) | .[] | "\(.name) \(.pid // "") \(.sessionId // "")"' |
+          while read -r nm pid sid; do
+            p=${nm%-*-*}; d=$(awk -F'\t' -v p="$p" '$1 == p { print $2 }' "$(projects_file)" 2>/dev/null | tail -1)
+            last=$(jq -r --arg n "$nm" 'select(.actor == $n) | .ts' "$d/.swarm/events.jsonl" 2>/dev/null | tail -1)
+            l=$(echo "\"${last:-1970-01-01T00:00:00Z}\"" | jq 'sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null || echo 0)
+            [ $(( now - l )) -lt 300 ] || { echo "$nm $pid $sid $p"; break; }
+          done)
+        if [ -n "$pick" ]; then set -- $pick
+          end_session "$(agents_json | jq -c --arg n "$1" '[.[] | select(.name == $n)] | last')" 1 >/dev/null 2>&1 || true
+          act=$(jq -cn --arg s "$1" '{kind: "release", session: $s, level: 1}')
+          throttle_log "$4" release "Released $1, idle the longest, to give the machine room ($why); swarm wake brings it back with its context" "$(jq -cn --arg s "$1" --arg w "$why" '{action: "release", session: $s, level: "yellow", why: $w}')"
+        fi ;;
+      2) # freeze the heaviest build or browser run that is not frozen yet
+        frozen=$(echo "$t" | jq -r '.actions[] | select(.kind == "freeze") | .slot')
+        g=$(slot_groups | while IFS=$(printf '\t') read -r sl mb pids; do echo "$frozen" | grep -qx "$sl" || printf '%s\t%s\t%s\n' "$sl" "$mb" "$pids"; done | sort -t"$(printf '\t')" -k2 -rn | head -1)
+        if [ -n "$g" ]; then sl=$(echo "$g" | cut -f1) mb=$(echo "$g" | cut -f2) pids=$(echo "$g" | cut -f3)
+          for q in $pids; do for r in $(proc_tree "$q"); do kill -STOP "$r" 2>/dev/null || true; done; done
+          act=$(jq -cn --arg sl "$sl" --arg p "$pids" '{kind: "freeze", slot: $sl, pids: ($p | split(" ") | map(select(. != "") | tonumber)), level: 2}')
+          cut -f1 "$(projects_file)" 2>/dev/null | while read -r p; do throttle_log "$p" freeze "Froze the build or browser run in slot $sl ($mb MB) to keep the machine responsive ($why); it resumes when the machine calms" "$(jq -cn --arg sl "$sl" --arg w "$why" '{action: "freeze", slot: $sl, level: "orange", why: $w}')"; done
+        fi ;;
+      3) # pause the newest worker, never ORC-01
+        paused=$(echo "$t" | jq -r '.actions[] | select(.kind == "pause") | .session')
+        pick=$(agents_json | jq -r '[.[] | select((.name // "") | test("-[A-Z][A-Z0-9]*-[0-9]+$") and (test("-ORC-[0-9]+$") | not))] | sort_by(.startedAt) | reverse | .[] | "\(.name) \(.pid // "") \(.sessionId // "")"' |
+          while read -r nm pid sid; do echo "$paused" | grep -qx "$nm" || { echo "$nm $pid $sid"; break; }; done)
+        if [ -n "$pick" ]; then set -- $pick; pids=$(session_procs "$2" "$3" | tr '\n' ' ')
+          for q in $pids; do kill -STOP "$q" 2>/dev/null || true; done
+          act=$(jq -cn --arg s "$1" --arg p "$pids" '{kind: "pause", session: $s, pids: ($p | split(" ") | map(select(. != "") | tonumber)), level: 3}')
+          throttle_log "${1%-*-*}" pause "Paused $1 to keep the machine responsive ($why); it resumes when the machine calms" "$(jq -cn --arg s "$1" --arg w "$why" '{action: "pause", session: $s, level: "red", why: $w}')"
+          notify "Swarm paused $1" "The machine is under heavy strain ($why). It resumes when the machine calms."
+        fi ;;
+    esac
+    echo "$t" | jq -c --argjson s "$step" --argjson now "$now" --argjson a "${act:-null}" '.level = $s | .changed = $now | if $a then .actions += [$a] else . end' > "$tf"
+    echo "throttle $step${act:+ $(echo "$act" | jq -r '.kind + " " + (.session // .slot)')}"
+  elif [ "$calm" -lt "$lvl" ] && [ "$ago" -ge 30 ]; then
+    a=$(echo "$t" | jq -c '.actions[-1] // empty')
+    if [ -n "$a" ]; then for q in $(echo "$a" | jq -r '.pids[]?'); do for r in $(proc_tree "$q"); do kill -CONT "$r" 2>/dev/null || true; done; done; fi
+    echo "$t" | jq -c --argjson now "$now" '.actions |= .[:-1] | .level = ([.actions[].level, 0] | max) | .changed = $now' > "$tf"
+    k=$(echo "$a" | jq -r '.kind // empty')
+    if [ "$k" = freeze ] || [ "$k" = pause ]; then
+      cut -f1 "$(projects_file)" 2>/dev/null | while read -r p; do case $k in (freeze) ;; (*) [ "${p}" = "$(echo "$a" | jq -r '.session' | sed 's/-[A-Z][A-Z0-9]*-[0-9]*$//')" ] || continue ;; esac
+        throttle_log "$p" resume "Resumed $(echo "$a" | jq -r '.session // ("the run in slot " + .slot)'): the machine has calmed" "$(echo "$a" | jq -c '{action: "resume", of: .kind, session, slot}')"; done
+    fi
+    echo "calm $(jq .level "$tf")"
+  fi; }
+# Undo every freeze and pause the stepped response made (the guard is stopping).
+throttle_release() { tf=$(throttle_file); [ -s "$tf" ] || return 0
+  for q in $(jq -r '.actions[].pids[]?' "$tf"); do for r in $(proc_tree "$q"); do kill -CONT "$r" 2>/dev/null || true; done; done
+  echo '{"level":0,"changed":0,"actions":[]}' > "$tf"; }
+resume_all() { throttle_release; pf=$(paused_file); [ -s "$pf" ] || return 0
   while read -r s; do signal_swarm CONT "$s"; guard_log "$s" resume "Resumed: the guard stopped"; done < "$pf"; : > "$pf"; }
 worker_flags() {
   cu=0 dirs="" ids="" pmcp="" mcp="$kit/plugins/mcp.json"
@@ -665,11 +745,13 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                    supervise) supervise_tick ;;
                    record) record_resources ;;
                    background) background_sessions ;;
+                   throttle) throttle_step ;;
                    loop) trap 'resume_all' EXIT; trap 'exit 0' INT TERM HUP; idle=0 n=0 hold=0
                          # A 5-second beat: the recorder every beat, supervision and the memory guard every fourth
                          # (20 s), and after a pause or resume the memory guard waits 90 s before it acts again.
                          while [ $idle -lt 3 ]; do
                            record_resources 2>/dev/null || true
+                           throttle_step >/dev/null 2>&1 || true
                            if [ $((n % 4)) -eq 0 ]; then
                              if agents_json | jq -e '.[] | select((.name // "") | test("-ORC-01$"))' >/dev/null || [ -s "$(paused_file)" ] || [ -s "$(projects_file)" ]; then idle=0; else idle=$((idle + 1)); fi
                              supervise_tick >/dev/null 2>&1 || true
@@ -679,7 +761,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                            n=$((n + 1)) hold=$((hold - 1)); sleep 5
                          done ;;
                    '') with_slot guard 1 0 "$kit/bin/swarm" guard loop ;;
-                   *) echo "usage: swarm guard [tick|supervise|record|background]" >&2; exit 1 ;;
+                   *) echo "usage: swarm guard [tick|supervise|record|background|throttle]" >&2; exit 1 ;;
                  esac ;;
   worker-prompt) cat "$kit/prompts/WORKER.md"
                  # Optional role add-on: DEV-01 and DEV-02 both read prompts/roles/DEV.md.
