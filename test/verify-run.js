@@ -13,6 +13,7 @@ const exp = fs.existsSync(tqFile) ? JSON.parse(fs.readFileSync(tqFile, 'utf8')) 
 const tq = D.tasqxAdapter(exp);
 const m = D.derive(events, tq);
 const issues = [], ok = [];
+const notes = [];
 const bad = (s) => issues.push(s), good = (s) => ok.push(s);
 if (lines.length !== events.length) bad(`${lines.length - events.length} malformed log lines`); else good(`all ${lines.length} log lines parse`);
 const KNOWN = 'pause resume stop answer wake accept reject project_start project_close phase hire release task_create assign reassign decision advice_request advice message review_assign test_assign task_complete escalate stall task_start delivered merged blocked review_pass review_fail test_pass test_fail waiting reply permit capacity throttle user_message chat ask_closed'.split(' ');
@@ -59,8 +60,11 @@ for (const t of Object.values(m.tasks)) {
   }
   for (const a of t.artifacts) if (!fs.existsSync(path.join(dir, '.swarm', a.path))) bad(`#${t.id} artifact missing on disk: ${a.path}`);
 }
+// A check that names no spec section, known-answer example or ruling drifts from the spec (a note, not an issue).
+const unsourced = tqTasks.flatMap((t) => (t.checks || []).map((c) => [t.short_id, c.body || c.text || String(c)])).filter(([, b]) => !/\((SPEC|spec|§|K\d|DoD|ruling)[^)]*\)\s*$/.test(b.trim()));
+if (unsourced.length) notes.push(`${unsourced.length} checks name no spec section, known-answer example or ruling: ` + [...new Set(unsourced.map(([i]) => '#' + i))].join(' '));
 const arts = Object.values(m.tasks).reduce((n, t) => n + t.artifacts.length, 0);
 good(`${arts} artifacts checked on disk`);
 const lanes = {}; Object.values(m.tasks).forEach((t) => { lanes[t.lane] = (lanes[t.lane] || 0) + 1; });
-console.log(JSON.stringify({ project: m.project.name, phase: m.project.phase, closed: !!m.project.closed, events: events.length, lanes, agents: Object.values(m.agents).map((a) => a.id + ':' + a.status + (a.model ? ':' + a.model : '')), openEscalations: m.escalations.filter((x) => !x.resolved).length, decisions: m.decisions.length, ok, issues }, null, 1));
+console.log(JSON.stringify({ project: m.project.name, phase: m.project.phase, closed: !!m.project.closed, events: events.length, lanes, agents: Object.values(m.agents).map((a) => a.id + ':' + a.status + (a.model ? ':' + a.model : '')), openEscalations: m.escalations.filter((x) => !x.resolved).length, decisions: m.decisions.length, ok, issues, notes }, null, 1));
 process.exitCode = issues.length ? 1 : 0;

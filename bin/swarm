@@ -810,6 +810,9 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  sid=$(agents_all_json | jq -r --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last | .sessionId // empty')
                  [ -n "$sid" ] || { echo "swarm: no earlier session named $name: hire it instead" >&2; exit 1; }
                  why=$(refusal "$2"); [ -z "$why" ] || { echo "swarm: wake refused: $why" >&2; exit 1; }
+                 # How much the session re-reads every turn: the context of its last response.
+                 ctx=$(tail -n 200 "$(transcripts)"/*/"$sid".jsonl 2>/dev/null | grep '"usage"' | tail -1 | jq -r '.message.usage | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)' 2>/dev/null)
+                 [ -z "$ctx" ] || [ "$ctx" -lt 100000 ] || echo "swarm: $name carries $((ctx / 1000))k tokens of context, re-read every turn: for a new task, release it and hire it fresh" >&2
                  prepare_project; exec claude --bg --resume "$sid" "$3" ;;
   release)       # swarm release SESSION: stop a worker and every process it left running. `claude stop` ends the session
                  # alone; its builds, dev servers and background commands live on. The set is taken before the stop, because

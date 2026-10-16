@@ -857,3 +857,16 @@ test('guard supervision keeps a project whose ORC-01 has not logged yet, and dro
   fs.rmSync(p.dir, { recursive: true, force: true });
   p.tick(); assert.equal(p.registry(), '', 'its folder is gone: dropped');
 });
+
+test('swarm wake says when a session carries a large context; swarm verify notes checks without a spec source', () => {
+  const p = supervised('fw', [{ ts: iso(5), actor: 'fw-ORC-01', type: 'project_start', summary: 'go' }]);
+  fs.writeFileSync(p.e.SWARM_AGENTS_ALL, JSON.stringify([{ name: 'fw-DEV-01', id: 'd1', sessionId: 'sid-dev', startedAt: 1 }]));
+  const tdir = path.join(p.cfg, 'claude/projects/-x'); fs.mkdirSync(tdir, { recursive: true });
+  const line = (cr) => JSON.stringify({ type: 'assistant', message: { id: 'm' + cr, usage: { input_tokens: 10, cache_read_input_tokens: cr, cache_creation_input_tokens: 500 } } }) + '\n';
+  const e = Object.assign({}, p.e, { CLAUDE_CONFIG_DIR: path.join(p.cfg, 'claude') });
+  fs.writeFileSync(path.join(tdir, 'sid-dev.jsonl'), line(40000) + line(180000));
+  assert.match(run(['wake', 'DEV-01', 'next task'], { cwd: p.dir, env: e }).stderr, /fw-DEV-01 carries 180k tokens of context, re-read every turn: for a new task, release it and hire it fresh/);
+  fs.writeFileSync(path.join(tdir, 'sid-dev.jsonl'), line(30000));
+  assert.doesNotMatch(run(['wake', 'DEV-01', 'rework'], { cwd: p.dir, env: e }).stderr, /carries/);
+  assert.match(p.calls(), /--bg --resume sid-dev rework/);
+});
