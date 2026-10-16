@@ -649,7 +649,7 @@ test('swarm-hooks: a command that needs the user\'s consent is asked, so it reac
     assert.match(o.permissionDecisionReason, /the user decides, on the swarm dashboard/);
   }
   for (const c of ['npm install', 'npm run build', 'cargo build --release', 'osascript -e \'display notification "hi"\'', 'brew list', 'defaults read -g AppleInterfaceStyle', 'pip install -r requirements.txt'])
-    assert.equal(pre(c), null, 'not asked: ' + c);
+    assert.notEqual((pre(c) || {}).permissionDecision, 'ask', 'not asked: ' + c);
 });
 
 test('ORC-01 inbox watcher: wakes an idle ORC-01 on what it must act on, stands down when it acts itself, beats when quiet', async () => {
@@ -730,4 +730,33 @@ test('worker budget from the hardware, a strain gate from the recorder, and word
   assert.doesNotMatch(p.tick(), /capacity/, 'once');
   // An old reading (no guard running) is no reason to refuse.
   fs.writeFileSync(rec, lines(5000, 20).replace(/"ts":"[^"]+"/g, '"ts":"2026-01-01T00:00:00Z"')); assert.equal(hire().status, 0);
+});
+
+test('heavy slots: the hook routes builds and tests through swarm heavy, which waits for a slot, caps the jobs and keeps the exit status', async () => {
+  const cfg = tmp(), e = env(cfg, { SWARM_HW: '8 8' });
+  const pre = (command) => {
+    const r = spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], { encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command, description: 'd' }, cwd: cfg }),
+      env: Object.assign({}, e, { CLAUDE_PROJECT_DIR: cfg, SWARM_SESSION: 'p-DEV-01' }) });
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.updatedInput : null;
+  };
+  for (const c of ['cargo build --release', 'cd app && npm run build', 'npm test', 'go test ./...', 'scripts/test.sh', 'pytest -q'])
+    assert.match(pre(c).command, /\/bin\/swarm heavy sh -c /, c);
+  assert.match(pre('npx playwright test').command, /\/bin\/swarm pw sh -c /);
+  assert.equal(pre('npx playwright test').timeout, 600000, 'the wait for a slot never kills the build');
+  assert.equal(pre('npx playwright test').description, 'd', 'the rest of the input is kept');
+  for (const c of ['git status', 'ls -la', 'swarm heavy cargo build', 'cat build.log']) assert.equal(pre(c), null, c);
+  // The rewritten command does exactly what the original did, quotes included, and keeps its exit status.
+  const quoted = pre(`echo "it's" 'a "test"' && make --version >/dev/null 2>&1; exit 3`);
+  const r = spawnSync('sh', ['-c', quoted.command], { encoding: 'utf8', env: e, cwd: cfg });
+  assert.equal(r.stdout, `it's a "test"\n`); assert.equal(r.status, 3);
+  // 8 GB and 8 cores: 2 slots, so each build gets 4 jobs and 2 GB of Node heap.
+  assert.equal(run(['heavy', 'sh', '-c', 'echo $CARGO_BUILD_JOBS $MAKEFLAGS $NODE_OPTIONS'], { cwd: cfg, env: e }).stdout.trim(), '4 -j4 --max-old-space-size=2048');
+  // One slot: a second build waits for the first.
+  run(['config', 'heavy-slots', '1'], { cwd: cfg, env: e });
+  const t0 = Date.now(), first = spawn(swarm, ['heavy', 'sleep', '1.5'], { env: e });
+  await new Promise((ok) => setTimeout(ok, 300));
+  const second = spawnSync(swarm, ['heavy', 'true'], { encoding: 'utf8', env: e });
+  assert.match(second.stderr, /all 1 heavy slots are busy, waiting/);
+  assert.ok(Date.now() - t0 >= 1400, 'it ran only after the first freed its slot');
+  await new Promise((ok) => first.on('close', ok));
 });

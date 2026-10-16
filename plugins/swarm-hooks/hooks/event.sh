@@ -42,6 +42,24 @@ case $event in
           $0 ~ s"(npm|pnpm|yarn)[[:space:]].*(-g|--global)([[:space:]]|$)" || $0 ~ s"pip3?[[:space:]]+install[[:space:]].*--user" { print "installs software for the whole machine"; exit }')
         [ -z "$why" ] || { jq -cn --arg r "This $why: the user decides, on the swarm dashboard." \
           '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'; exit 0; }
+        # Builds, test suites and browser runs share the machine: each goes through one of its slots (swarm heavy,
+        # swarm pw), with its parallelism capped, however the worker typed it. The Bash timeout goes to its maximum,
+        # so the wait for a free slot never kills the build.
+        case $cmd in (*"swarm heavy"*|*"swarm pw"*) ;; (*)
+          via=$(printf '%s' "$cmd" | awk -v s="$s" '
+            $0 ~ s"(npx[[:space:]]+)?playwright[[:space:]]+test" { print "pw"; exit }
+            $0 ~ s"cargo[[:space:]]+(build|test|run|check|clippy|bench|tauri|nextest)([[:space:]]|$)" ||
+            $0 ~ s"(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?(build|test|e2e|tauri)([[:space:]]|$)" ||
+            $0 ~ s"npx[[:space:]]+(tauri|vitest|jest|tsc|vite)([[:space:]]|$)" ||
+            $0 ~ s"(go[[:space:]]+(build|test)|make|cmake[[:space:]]+--build|xcodebuild|swift[[:space:]]+(build|test)|gradle|\\./gradlew|mvn|pytest|tox)([[:space:]]|$)" ||
+            $0 ~ s"([^[:space:]]*/)?(test|build)\\.sh([[:space:]]|$)" { print "heavy"; exit }')
+          if [ -n "$via" ]; then
+            sw=$(cd "$(dirname "$0")/../../../bin" && pwd)/swarm
+            printf '%s' "$in" | jq -c --arg sw "$sw" --arg via "$via" --arg c "$cmd" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
+              permissionDecisionReason: "runs in one of the machine'"'"'s \($via) slots",
+              updatedInput: (.tool_input + {command: ($sw + " " + $via + " sh -c " + ($c | @sh)), timeout: 600000})}}'
+            exit 0
+          fi ;; esac
         if printf '%s' "$cmd" | grep -qE "${s}rm[[:space:]]+(-[a-zA-Z]*[rR]|--recursive)"; then
           # Every path word, from the folder the command is in at that point (a cd moves it), must be in the project.
           cwd=$(printf '%s' "$in" | jq -r '.cwd // empty'); cwd=${cwd:-$root} prev=''; set -f

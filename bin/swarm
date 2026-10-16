@@ -103,6 +103,10 @@ background_sessions() {
 min_free() { v=$(cfg_file_get min-free-mem "$gcfg" || true); echo "${v:-20}"; }
 pause_free() { v=$(cfg_file_get pause-free-mem "$gcfg" || true); echo "${v:-10}"; }
 # Why a new worker session may not start now, or nothing. Checked by worker-flags (hire) and wake.
+# Heavy slots: builds and test suites at once on this machine. `swarm config heavy-slots N`, or one per 4 cores and per
+# 4 GB of memory, at least 1: 2 on an 8 GB, 8-core Mac.
+heavy_slots() { v=$(cfg_file_get heavy-slots "$gcfg" || true); [ -z "$v" ] || { echo "$v"; return; }
+  hardware | awk '{ n = int($2 / 4); m = int($1 / 4); if (m < n) n = m; if (n < 1) n = 1; print n }'; }
 # A hire this project was refused for lack of room, so the guard can tell ORC-01 when there is room again.
 refused_mark() { [ ! -d .swarm ] || touch .swarm/refused; }
 # This machine's memory in GB and its cores. SWARM_HW="<GB> <cores>" stands in, for the tests.
@@ -615,14 +619,14 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
   config)        # swarm config [KEY N]: machine-wide settings. For max-agents and playwright-slots, 0 means no limit.
                  shift
                  case "${1:-}" in
-                   max-agents|min-free-mem|pause-free-mem|playwright-slots|heartbeat-min|sandbox)
+                   max-agents|min-free-mem|pause-free-mem|playwright-slots|heartbeat-min|sandbox|heavy-slots)
                      case "${2:-}" in (''|*[!0-9]*) echo "usage: swarm config $1 N" >&2; exit 1 ;; esac
                      cfg_set "$1" "$2" "$gcfg" ;;
                    permissions)
                      case "${2:-}" in (bypassPermissions|dontAsk) ;; (*) echo "usage: swarm config permissions bypassPermissions|dontAsk" >&2; exit 1 ;; esac
                      cfg_set "$1" "$2" "$gcfg" ;;
                    '') ;;
-                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N | heartbeat-min N | sandbox 0|1 | permissions bypassPermissions|dontAsk]" >&2; exit 1 ;;
+                   *) echo "usage: swarm config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N | heavy-slots N | heartbeat-min N | sandbox 0|1 | permissions bypassPermissions|dontAsk]" >&2; exit 1 ;;
                  esac
                  max=$(cfg_get max-agents) pw=$(cfg_file_get playwright-slots "$gcfg" || true)
                  box_head config
@@ -638,6 +642,16 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  box_row machine "$(echo "$gcfg" | sed "s|^$HOME|~|")"
                  box_row project "$pcfg"
                  box_status "$c_ok" ok 'swarm config max-agents|min-free-mem|pause-free-mem|playwright-slots N' ;;
+  heavy)         # swarm heavy <command...>: a build or test suite in one of the machine's heavy slots, waiting for a free one,
+                 # with its parallelism capped to its share of the cores (cargo, make) and of the memory (Node). Every swarm
+                 # session's builds come through here (plugins/swarm-hooks rewrites them), so three workers building share
+                 # the cores instead of each starting one job per core. `swarm config heavy-slots N` overrides the count.
+                 shift; [ $# -gt 0 ] || { echo "usage: swarm heavy <command...>" >&2; exit 1; }
+                 set -- "$(heavy_slots)" "$@"; n=$1; shift
+                 hw=$(hardware); cpus=${hw#* } gb=${hw%% *}; j=$(( cpus / n )); [ "$j" -ge 1 ] || j=1
+                 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$j}" MAKEFLAGS="${MAKEFLAGS:--j$j}"
+                 case " ${NODE_OPTIONS:-} " in (*max-old-space-size*) ;; (*) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$(( gb * 1024 / (2 * n) ))" ;; esac
+                 with_slot heavy "$n" 1 "$@" ;;
   pw)            # swarm pw <command...>: a browser test run (npx playwright test, an e2e script) in one of playwright-slots
                  # machine-wide slots, waiting for a free one, so parallel workers never start a browser fleet each.
                  shift; [ $# -gt 0 ] || { echo "usage: swarm pw <command...>" >&2; exit 1; }
@@ -831,6 +845,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac
