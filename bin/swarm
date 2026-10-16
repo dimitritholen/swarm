@@ -435,8 +435,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.reply(200 if ok else 500, json.loads(out) if ok else {"out": out})
     def do_POST(self):
         act = self.path[len("/api/"):]
-        if act not in ("pause", "resume", "stop", "answer") or not self.ours(): return self.send_error(403)
+        if act not in ("pause", "resume", "stop", "answer", "permit") or not self.ours(): return self.send_error(403)
         args = [act]
+        if act == "permit":
+            try:
+                d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)) or b"{}")
+                ask, allow = str(d["id"]), d["allow"]
+            except Exception: return self.send_error(400)
+            if not ask or not isinstance(allow, bool): return self.send_error(400)
+            args += [ask, "allow" if allow else "deny"]
         if act == "answer":
             try:
                 d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)) or b"{}")
@@ -532,7 +539,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  box_row running "$(running_workers) workers on this machine"
                  box_row memory "$(mem_free)% free · hire at $(min_free)%+ · pause under $(pause_free)%"
                  box_row playwright "${pw:-2} slots$([ "${pw:-2}" -gt 0 ] || echo ' (no limit)')"
-                 box_row permissions "$([ "$(cfg_get permissions)" = dontAsk ] && echo 'dontAsk: what would ask a person is denied' || echo bypassPermissions)"
+                 box_row mode "$([ "$(cfg_get permissions)" = dontAsk ] && echo 'dontAsk: what would ask a person is denied' || echo bypassPermissions)"
                  box_row sandbox "$([ "$(cfg_get sandbox)" = 1 ] && echo "on: Bash runs in Claude Code's sandbox" || echo off)"
                  box_row paused "$(cat "$(paused_file)" "$(held_file)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' | grep . || echo none)"
                  box_row watching "$(cut -f1 "$(projects_file)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' | grep . || echo none) · heartbeat $(cfg_file_get heartbeat-min "$gcfg" || echo 20) min"
@@ -613,6 +620,16 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null 2>&1 || true
                  fi
                  echo "answered $2" ;;
+  permit)        # swarm permit ASK-ID allow|deny: your answer to a session's permission request (plugins/swarm-hooks logged it
+                 # as `waiting` with that ask id; the dashboard's Approve and Deny run this). The waiting hook hands it on.
+                 case "${2:-}" in (''|*[!0-9-]*) echo "usage: swarm permit <ask-id> allow|deny" >&2; exit 1 ;; esac
+                 case "${3:-}" in (allow|deny) ;; (*) echo "usage: swarm permit <ask-id> allow|deny" >&2; exit 1 ;; esac
+                 [ -f .swarm/events.jsonl ] || { echo "swarm: no .swarm/events.jsonl here: run it in the project folder" >&2; exit 1; }
+                 jq -e --arg a "$2" 'select(.type == "waiting" and .data.ask == $a)' .swarm/events.jsonl >/dev/null || { echo "swarm: no permission request $2" >&2; exit 1; }
+                 ! jq -e --arg a "$2" 'select(.type == "permit" and .data.ask == $a)' .swarm/events.jsonl >/dev/null || { echo "swarm: $2 is already answered" >&2; exit 1; }
+                 mkdir -p .swarm/asks && echo "$3" > ".swarm/asks/$2.answer"
+                 "$kit/bin/swarm-log" swarm permit - "You $([ "$3" = allow ] && echo approved || echo denied) $2" "$(jq -cn --arg a "$2" --arg d "$3" '{ask: $a, allow: ($d == "allow")}')"
+                 echo "$3 $2" ;;
   cost)          # swarm cost [--json]: this project's tokens and estimated cost so far, per session (the dashboard reads --json).
                  [ "${2:-}" != --json ] || { cost_json; exit; }
                  c=$(cost_json); b=$(echo "$c" | jq -r '.budget // empty')
@@ -701,6 +718,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | guard | worker-prompt [SESSION] | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | cost [--json] | budget [USD|off] | sessions | verify | install | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

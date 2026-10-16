@@ -1,6 +1,7 @@
 #!/bin/sh
 # Claude Code hook for every swarm session (plugins/manifest, _shared). It logs to .swarm/events.jsonl what a session
 # may never report itself:
+#   PermissionRequest (about to ask a person)  -> waiting with an ask id, answered on the dashboard (swarm permit)
 #   Notification (a permission prompt or an MCP dialog: the session waits on a person)   -> waiting
 #   Stop whose last message holds a swarm reply line (DONE|BLOCKED|PASS|FAIL|MERGED #id)  -> reply
 #     (a DONE first has to pass the project's test command, when `swarm test-cmd` set one)
@@ -42,8 +43,33 @@ case $(printf '%s' "$in" | jq -r '.hook_event_name // ""') in
         f=$(printf '%s' "$in" | jq -r '.tool_input.file_path // .tool_input.notebook_path // ""')
         [ -z "$f" ] || inside "$f" || deny "a file outside the project: $f" ;;
     esac ;;
+  PermissionRequest)
+    # The session is about to ask a person (a computer-use access dialog, a command outside its permission mode). A
+    # background session's prompt is only visible through `claude attach`, so put it where you look: log it as
+    # `waiting` with an ask id, which the guard notifies you of and the dashboard shows with Approve and Deny, then wait
+    # for your answer (`swarm permit`) and give it to Claude Code. Unanswered after SWARM_ASK_WAIT seconds (default 1500),
+    # the normal prompt takes over.
+    [ -f "$log" ] || exit 0
+    ask=$(date +%s)-$$ asks=$root/.swarm/asks; mkdir -p "$asks"
+    what=$(printf '%s' "$in" | jq -r '.tool_name as $t | .tool_input as $i | $t + (if $i.command then ": " + $i.command elif $i.apps then ": " + ($i.apps | join(", ")) + (if $i.reason then " (" + $i.reason + ")" else "" end) elif $i.file_path then ": " + $i.file_path else "" end)' | cut -c1-300)
+    SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" waiting - "Asks you to allow $what" "$(jq -cn --arg a "$ask" --arg w "$what" '{ask: $a, kind: "permission", message: ("Allow " + $w + "? Approve or deny it on the dashboard.")}')"
+    # While it waits, the Notification for the same prompt is not news; and answered in the session instead, Claude Code
+    # stops this hook: close the ask then, so the dashboard does not keep offering it.
+    echo "$SWARM_SESSION" > "$asks/$ask.pending"
+    closed() { rm -f "$asks/$ask.pending" "$asks/$ask.answer"
+      SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" permit - "$1" "$(jq -cn --arg a "$ask" '{ask: $a, timeout: true}')"; exit 0; }
+    trap 'closed "Answered or ended in the session itself"' TERM HUP INT
+    i=0 wait=${SWARM_ASK_WAIT:-1500}
+    while [ $i -lt "$wait" ] && [ ! -f "$asks/$ask.answer" ]; do sleep 2; i=$((i + 2)); done
+    case $(cat "$asks/$ask.answer" 2>/dev/null) in
+      allow) echo '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}' ;;
+      deny) echo '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"The user denied this on the swarm dashboard. Do without it, or reply BLOCKED #<id> with what you need."}}}' ;;
+      *) closed "Nobody answered on the dashboard: the session's own prompt is left" ;;
+    esac
+    rm -f "$asks/$ask.answer" "$asks/$ask.pending" ;;
   Notification)
     [ -f "$log" ] || exit 0
+    ! grep -qsx "$SWARM_SESSION" "$root"/.swarm/asks/*.pending || exit 0
     SWARM_LOG=$log "$swarm_log" "$SWARM_SESSION" waiting - "Waiting on a person: $(printf '%s' "$in" | jq -r '.message // "needs input"')" \
       "$(printf '%s' "$in" | jq -c '{kind: .notification_type, message}')" ;;
   Stop)

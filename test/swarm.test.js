@@ -549,3 +549,43 @@ test('worker-flags: the permission mode comes from swarm config; dontAsk allows 
   assert.equal(fs.statSync(cj).ino, ino, 'already trusted: the file is not rewritten');
   assert.equal(JSON.parse(fs.readFileSync(cj, 'utf8')).projects[fs.realpathSync(p.dir)].hasTrustDialogAccepted, true);
 });
+
+test('permission requests: the hook logs an ask, swarm permit answers it, the hook hands allow or deny to Claude Code', async () => {
+  const p = supervised('pr', [{ ts: iso(1), actor: 'pr-ORC-01', type: 'project_start', summary: 'go' }]);
+  const ask = (input, wait) => new Promise((done) => {
+    const c = spawn('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], { env: Object.assign({}, p.e, { CLAUDE_PROJECT_DIR: p.dir, SWARM_SESSION: 'pr-TST-01', SWARM_ASK_WAIT: String(wait) }) });
+    let out = ''; c.stdout.on('data', (b) => { out += b; }); c.on('close', () => done(out));
+    c.stdin.end(JSON.stringify(Object.assign({ hook_event_name: 'PermissionRequest' }, input)));
+  });
+  const until = async (f) => { for (let i = 0; i < 50 && !f(); i++) await new Promise((r) => setTimeout(r, 100)); return f(); };
+  const permit = (...a) => run(['permit', ...a], { cwd: p.dir, env: p.e });
+  const lastAsk = () => p.log().filter((x) => x.type === 'waiting').pop();
+  // Approve: the hook waits, then answers allow.
+  const allowed = ask({ tool_name: 'mcp__computer-use__request_access', tool_input: { apps: ['Finder'], reason: 'see the tray icon' } }, 30);
+  assert.ok(await until(lastAsk));
+  assert.equal(lastAsk().summary, 'Asks you to allow mcp__computer-use__request_access: Finder (see the tray icon)');
+  const id = lastAsk().data.ask;
+  assert.equal(permit(id, 'maybe').status, 1);
+  assert.equal(permit(id, 'allow').status, 0);
+  assert.equal(JSON.parse(await allowed).hookSpecificOutput.decision.behavior, 'allow');
+  assert.equal(permit(id, 'deny').status, 1, 'answered once');
+  assert.equal(permit('999-1', 'allow').status, 1, 'no such request');
+  // Deny.
+  const denied = ask({ tool_name: 'Bash', tool_input: { command: 'open -a Calculator' } }, 30);
+  await until(() => lastAsk() && lastAsk().data.ask !== id);
+  permit(lastAsk().data.ask, 'deny');
+  assert.match(JSON.parse(await denied).hookSpecificOutput.decision.message, /denied this on the swarm dashboard/);
+  // Nobody answers: no decision, the session's own prompt shows, and the ask is closed in the log.
+  assert.equal(await ask({ tool_name: 'Bash', tool_input: { command: 'ls' } }, 1), '');
+  assert.equal(p.log().pop().data.timeout, true);
+  // The dashboard sees open asks until they are answered or closed.
+  const page = fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8');
+  const block = page.split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0];
+  const ctx = {}; ctx.globalThis = ctx; require('vm').runInNewContext(block, ctx);
+  const lines = fs.readFileSync(path.join(p.dir, '.swarm/events.jsonl'), 'utf8');
+  const M = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl(lines));
+  assert.equal(M.asks.length, 3);
+  assert.equal(M.asks.filter((x) => !x.resolved).length, 0);
+  const open = ctx.SwarmDerive.derive(ctx.SwarmDerive.parseJsonl(lines.split('\n').filter((l) => !l.includes('"permit"')).join('\n')));
+  assert.equal(open.asks.filter((x) => !x.resolved).length, 3);
+});

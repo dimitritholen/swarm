@@ -234,6 +234,24 @@ details>summary:hover{color:var(--accent)}
     </section>
   </template>
 
+  <!-- ===== Needs you: a session asks permission ===== -->
+  <template data-k="if" value="{{hasAsks}}">
+    <section role="alert" aria-label="A session asks your permission" style="display: flex; flex-direction: column; gap: 8px; padding: 12px 24px; border-bottom: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 10%, var(--bg))">
+      <template data-k="for" list="{{asks}}" as="q">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px">
+          <span class="badge" style="color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); font-weight: 600"><span class="pulse" style="width: 6px; height: 6px; border-radius: 50%; background: var(--warn)"></span>{{q.who}} asks you · {{q.time}}</span>
+          <span style="flex: 1 1 260px; min-width: 0; font-size: 13px; overflow-wrap: anywhere">Allow <code style="font-family: var(--mono); font-size: 12px">{{q.what}}</code>?</span>
+          <template data-k="if" value="{{q.canAnswer}}">
+            <button class="ghost" onClick="{{q.allow}}" disabled="{{q.busy}}" title="Let the session go ahead" style="font-size: 12px; padding: 4px 12px; border-radius: 7px; border-color: var(--l-done); color: var(--l-done); font-weight: 600">Approve</button>
+            <button class="ghost" onClick="{{q.deny}}" disabled="{{q.busy}}" title="Refuse: the session goes on without it" style="font-size: 12px; padding: 4px 12px; border-radius: 7px; border-color: var(--line-strong)">Deny</button>
+          </template>
+          <template data-k="if" value="{{q.readOnly}}"><span class="nw" style="font-size: 12px; color: var(--faint)">Answer with swarm permit, or in its session</span></template>
+        </div>
+      </template>
+      <template data-k="if" value="{{hasAskError}}"><span role="alert" style="font-size: 12px; color: var(--danger)">{{askError}}</span></template>
+    </section>
+  </template>
+
   <!-- ===== Needs you: open escalation ===== -->
   <template data-k="if" value="{{hasEsc}}">
     <section role="alert" aria-label="ORC-01 needs you" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 24px; border-bottom: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); background: color-mix(in srgb, var(--danger) 9%, var(--bg))">
@@ -993,7 +1011,7 @@ const Component = {
     const ROLES = Component.roles();
     const codeOf = (id) => id.split('-')[0];
     const project = { name: '', goal: '', phase: null, phases: [], closed: null, paused: null, stopped: null, started: null };
-    const agents = {}; const tasks = {}; const decisions = []; const advice = []; const escalations = [];
+    const agents = {}; const tasks = {}; const decisions = []; const advice = []; const escalations = []; const asks = [];
     const agent = (full, ts) => {
       const id = shortId(full);
       if (!agents[id]) {
@@ -1032,6 +1050,9 @@ const Component = {
           break;
         case 'answer': if (d.resolves) escalations.forEach((x) => { if (x.id === d.resolves) x.resolved = e; }); break;
         case 'escalate': { const x = { id: d.id || e.ts, e: e, resolved: null }; escalations.push(x); if (t) t.escalations.push(x); break; }
+        // A session's permission request (plugins/swarm-hooks), answered with `swarm permit` or left to its own prompt.
+        case 'waiting': if (d.ask) asks.push({ id: d.ask, e: e, resolved: null }); break;
+        case 'permit': asks.forEach((x) => { if (x.id === d.ask) x.resolved = e; }); break;
         case 'advice_request': advice.push({ req: e, to: shortId(d.to), ans: null }); if (d.to) agent(d.to, e.ts).pending = 'advice'; break;
         case 'advice': { const who = shortId(e.actor); const open = advice.filter((a) => a.to === who && !a.ans).pop(); if (open) open.ans = e; else advice.push({ req: null, to: who, ans: e }); actor.pending = null; break; }
         // A hire or release whose session is not a session name (<prefix>-CODE-NN) stays in the activity only.
@@ -1099,7 +1120,7 @@ const Component = {
       const adv = ((dEv.data || {}).advised_by || []).map(shortId);
       dEv._advice = adv.map((who) => advice.filter((a) => a.to === who && a.ans && a.ans.ts <= dEv.ts).pop()).filter(Boolean);
     });
-    return { project: project, agents: agents, tasks: tasks, decisions: decisions, advice: advice, escalations: escalations, events: events };
+    return { project: project, agents: agents, tasks: tasks, decisions: decisions, advice: advice, escalations: escalations, asks: asks, events: events };
   }
 };
 
@@ -1264,7 +1285,7 @@ class Component extends DCLogic {
       theme: theme, query: '', agent: null, tag: '', prio: '', milestone: '',
       blockedOnly: false, attentionOnly: false, hideDone: false,
       collapsed: {}, sel: null, lb: null, tab: 'overview', drawer: null,
-      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null, escBusy: false, escText: '', escError: null
+      rosterQuery: '', decisionScope: 'all', escHidden: null, confirmStop: false, ctlBusy: null, ctlError: null, escBusy: false, escText: '', escError: null, askBusy: null, askError: null
     }, Component.fromHash());
     window.addEventListener('hashchange', () => this.setState(Component.fromHash()));
     window.addEventListener('sw-render', () => this.toHash());
@@ -1474,6 +1495,23 @@ class Component extends DCLogic {
       hasTask: !!esc.e.task, task: esc.e.task, openTask: esc.e.task ? open(+esc.e.task) : null,
       more: openEsc.length > 1 ? '+' + (openEsc.length - 1) + ' more' : '', hasMore: openEsc.length > 1
     } : { options: [] };
+    // Permission requests waiting on you: Approve / Deny POST api/permit, which runs `swarm permit`.
+    const permit = async (id, allow) => {
+      this.setState({ askBusy: id, askError: null });
+      try {
+        const r = await fetch('api/permit', { method: 'POST', headers: { 'X-Swarm': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id, allow: allow }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.out || 'the dashboard server answered ' + r.status);
+      } catch (x) { this.setState({ askError: 'Could not send: ' + x.message }); }
+      this.setState({ askBusy: null });
+    };
+    const askServed = location.protocol !== 'file:';
+    // An ask the hook gave up on, or whose session was stopped hard, closes itself after the hook's 25-minute wait.
+    const askViews = (M.asks || []).filter((x) => !x.resolved && !P.stopped && Date.now() - new Date(x.e.ts).getTime() < 26 * 60000).map((x) => ({
+      who: window.SwarmDerive.shortId(x.e.actor), time: hm(x.e.ts), what: x.e.summary.replace(/^Asks you to allow /, ''),
+      busy: s.askBusy === x.id, canAnswer: askServed, readOnly: !askServed,
+      allow: () => permit(x.id, true), deny: () => permit(x.id, false)
+    }));
     // Answer from the page: POST api/answer runs `swarm answer`, which logs it and wakes an ended ORC-01.
     if (esc) {
       const id = (esc.e.data || {}).id || esc.e.ts;
@@ -1546,13 +1584,17 @@ class Component extends DCLogic {
     const sorted = active.slice().sort((a, b) => (stateRank[a.status] - stateRank[b.status]) || (groupRank[a.key] - groupRank[b.key]) || a.id.localeCompare(b.id));
     const rail = sorted.slice(0, railSize);
     const orcAsleep = !!sess && !!M.events.length && !P.closed && !P.stopped && !P.paused && !sess['ORC-01'];
-    const busy = active.filter((a) => ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1 && (!sess || sess[a.id])).length;
+    // Busy: the live session says so when it is known (mid-turn, or blocked on input); the log only knows assigned tasks,
+    // and misses work without a task id, such as PLN-01 writing the plan.
+    const isBusy = (a) => sess ? !!sess[a.id] && (sess[a.id].status === 'busy' || sess[a.id].state === 'blocked')
+      : ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1;
+    const busy = active.filter(isBusy).length;
     const rq = s.rosterQuery.trim().toLowerCase().replace(/^#/, '');
     const rMatch = (a) => !rq || (a.id + ' ' + a.role + ' ' + a.statusLabel + ' ' + a.doing + ' ' + (a.model || '')).toLowerCase().indexOf(rq) !== -1;
     const GROUPS = [['orc', 'Orchestrator'], ['disc', 'Discovery & product'], ['des', 'Design'], ['build', 'Build'], ['qual', 'Quality'], ['ops', 'Release & operations'], ['docs', 'Documentation & go-to-market']];
     const rosterGroups = GROUPS.map((g) => {
       const list = active.filter((a) => a.key === g[0] && rMatch(a)).sort((a, b) => a.id.localeCompare(b.id));
-      const b = list.filter((a) => ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1).length;
+      const b = list.filter(isBusy).length;
       return { key: g[0], label: g[1], color: 'var(--ag-' + g[0] + ')', agents: list, summary: list.length + (g[0] === 'orc' ? '' : ' · ' + b + ' busy') };
     }).filter((g) => g.agents.length > 0);
     const rel = all.filter((a) => a.status === 'released' && rMatch(a));
@@ -1722,6 +1764,7 @@ class Component extends DCLogic {
           hasError: !!s.ctlError, error: s.ctlError || ''
         };
       })(),
+      hasAsks: askViews.length > 0, asks: askViews, hasAskError: !!s.askError, askError: s.askError || '',
       hasEsc: !!esc && !P.stopped && s.escHidden !== esc.id, esc: escView, hideEsc: () => this.setState({ escHidden: esc ? esc.id : null }),
       liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : (P.stopped ? 'Stopped' : (P.paused ? 'Paused' : (orcAsleep ? 'ORC asleep' : 'Live'))))), liveColor: P.closed || P.stopped || this.error || !M.events.length ? 'var(--faint)' : (P.paused || orcAsleep ? 'var(--warn)' : 'var(--live)'), liveCls: P.closed || P.stopped || P.paused || orcAsleep || this.error || !M.events.length ? '' : 'pulse',
       liveTitle: orcAsleep ? 'ORC-01\'s session has ended. The swarm guard wakes it when a reply comes in, or after a quiet spell.' : '',
