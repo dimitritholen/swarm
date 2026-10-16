@@ -1,8 +1,15 @@
 # API list prices in US dollars per million tokens, for swarm cost's estimate. The first row whose model part occurs in a
-# response's model id prices it; a model no row names is priced as the first row, so an estimate errs high, not low.
-# Fast mode (usage.speed "fast") doubles a response's price. Checked 2026-10-16 (third-party listings of the 5.5 family):
-# recheck on Anthropic's pricing page and edit when they change.
-# model   input  output  cache-write-5m  cache-write-1h  cache-read
-opus      4      20      5               8               0.20
-sonnet    2      10      2.50            4               0.10
-haiku     0.10   0.50    0.125           0.20            0.01
+# response's model id prices it, so a specific row (opus-5-5) goes above a general one (opus). A model no row names is
+# priced as the first row: keep the dearest model first, so an estimate errs high, not low. long-from and long-x: a response
+# whose prompt (input + cache write + cache read) is over long-from tokens costs long-x times as much.
+# Fast mode (usage.speed "fast") doubles a response's price. Checked 2026-10-16 against the claude-api reference bundled
+# with Claude Code (prices cached 2026-10-06): recheck on Anthropic's pricing page and edit when they change.
+# model    input  output  cache-write-5m  cache-write-1h  cache-read  long-from  long-x
+fable      10     50      12.50           20              0.25
+mythos     10     50      12.50           20              0.25
+opus-5-5   4      20      5               8               0.20
+opus       5      25      6.25            10              0.50
+sonnet-5   2      10      2.50            4               0.20
+sonnet     3      15      3.75            6               0.30
+haiku-5-5  0.10   0.50    0.125           0.20            0.01        100000     5
+haiku      1      5       1.25            2               0.10

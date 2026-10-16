@@ -380,30 +380,33 @@ test('swarm cost: each response once, priced from the prices file; the guard pau
   // One response written twice (one line per content block): $4 + $20 + $8 (1h write) + $0.20 read, once.
   fs.writeFileSync(path.join(tdir, 'sid-sg.jsonl'), [msg('a', 'claude-opus-5-5', opus), msg('a', 'claude-opus-5-5', opus),
     msg('b', 'claude-sonnet-5-5', { output_tokens: M }, 'fast'), JSON.stringify({ type: 'user', message: { content: '"usage"' } })].join('\n') + '\n');
-  fs.writeFileSync(path.join(tdir, 'sid-sg/subagents/agent-1.jsonl'), msg('c', 'mystery-model', { input_tokens: M }) + '\n');  // priced as opus
+  // An unknown model is priced at the dearest row (fable, $10 in); Fable at its own price ($50 out); Haiku 5.5 over a
+  // 100K-token prompt at five times its price (2M in: $1).
+  fs.writeFileSync(path.join(tdir, 'sid-sg/subagents/agent-1.jsonl'), [msg('c', 'mystery-model', { input_tokens: M }),
+    msg('d', 'claude-fable-5-1', { output_tokens: M }), msg('e', 'claude-haiku-5-5', { input_tokens: 2 * M })].join('\n') + '\n');
   const sleeper = spawn('sh', ['-c', 'sleep 60 & wait'], { stdio: 'ignore' });
   Object.assign(p.e, { CLAUDE_CONFIG_DIR: cc, SWARM_PREFIX: 'sg' });
   fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'sg-ORC-01', id: 'o1', pid: sleeper.pid, sessionId: 'sid-sg', startedAt: 1 }]));
   const sw = (args) => run(args, { cwd: p.dir, env: p.e });
   try {
     const c = JSON.parse(sw(['cost', '--json']).stdout);
-    assert.equal(c.usd, 56.2, '32.20 opus + 20 fast sonnet + 4 unknown');
-    assert.equal(c.out, 2 * M);
-    assert.equal(c.agents['sg-ORC-01'].usd, 56.2);
+    assert.equal(c.usd, 113.2, '32.20 opus + 20 fast sonnet + 10 unknown + 50 fable + 1 long haiku');
+    assert.equal(c.out, 3 * M);
+    assert.equal(c.agents['sg-ORC-01'].usd, 113.2);
     assert.equal(c.budget, null);
     assert.equal(p.tick(), '', 'no budget, no pause');
-    sw(['budget', '60']); p.state({});
+    sw(['budget', '120']); p.state({});
     assert.equal(p.tick(), '');
-    assert.match(p.notes(), /Swarm sg: 80% of its budget \| \$56.2 of \$60 spent/);
-    sw(['budget', '50']); p.state({});
+    assert.match(p.notes(), /Swarm sg: 80% of its budget \| \$113.2 of \$120 spent/);
+    sw(['budget', '100']); p.state({});
     assert.equal(p.tick(), 'budget sg');
     assert.equal(state(sleeper.pid), 'T');
     assert.match(p.notes(), /Swarm sg paused: budget reached/);
-    assert.deepEqual(p.log().slice(-1).map((x) => x.type + ' ' + x.data.usd + ' ' + x.data.budget), ['pause 56.2 50']);
-    assert.match(sw(['resume']).stderr, /not resumed, spent \$56.2 of budget \$50/);
-    assert.match(run(['worker-flags', 'DEV-01'], { cwd: p.dir, env: p.e }).stderr, /hire refused: over budget, spent \$56.2 of budget \$50/);
+    assert.deepEqual(p.log().slice(-1).map((x) => x.type + ' ' + x.data.usd + ' ' + x.data.budget), ['pause 113.2 100']);
+    assert.match(sw(['resume']).stderr, /not resumed, spent \$113.2 of budget \$100/);
+    assert.match(run(['worker-flags', 'DEV-01'], { cwd: p.dir, env: p.e }).stderr, /hire refused: over budget, spent \$113.2 of budget \$100/);
     p.state({}); assert.equal(p.tick(), '', 'paused once, not again');
-    sw(['budget', '80']);
+    sw(['budget', '150']);
     assert.equal(sw(['resume']).status, 0);
     assert.notEqual(state(sleeper.pid), 'T');
   } finally { try { process.kill(sleeper.pid, 'SIGCONT'); sleeper.kill('SIGKILL'); } catch (x) {} }

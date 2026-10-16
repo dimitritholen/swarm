@@ -75,7 +75,8 @@ cost_json() {
                   cacheWrite: (map(.cw) | add // 0), cacheRead: (map(.cr) | add // 0)};
       group_by(.id) | map(last | .u as $u | price(.m) as $p | ($u.cache_creation.ephemeral_1h_input_tokens // 0) as $w1
         | {n, in: ($u.input_tokens // 0), out: ($u.output_tokens // 0), cw: ($u.cache_creation_input_tokens // 0), cr: ($u.cache_read_input_tokens // 0)}
-        | .usd = ((.in * $p[0] + .out * $p[1] + (.cw - $w1) * $p[2] + $w1 * $p[3] + .cr * $p[4]) / 1e6 * (if $u.speed == "fast" then 2 else 1 end)))
+        | .usd = ((.in * $p[0] + .out * $p[1] + (.cw - $w1) * $p[2] + $w1 * $p[3] + .cr * $p[4]) / 1e6 * (if $u.speed == "fast" then 2 else 1 end)
+                  * (if ($p | length) > 6 and .in + .cw + .cr > $p[5] then $p[6] else 1 end)))
       | total + {budget: $budget, agents: (group_by(.n) | map({key: .[0].n, value: total}) | from_entries)}'; }
 # "spent $X of budget $Y" when this project has a budget and has reached it, else nothing.
 over_budget() { [ -n "$(cfg_get budget)" ] || return 0
