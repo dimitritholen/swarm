@@ -1064,7 +1064,12 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                          # beating forever. A wake or a hire starts it again. Its counters carry a g_ prefix: the steps it calls are
                          # functions in this same shell, and throttle_step's n once reset the beat, so every beat ran the 20-second steps.
                          g_im=$(cfg_file_get guard-idle-min "$gcfg" || echo 30)
+                         # A kit update while it runs starts it again on the new code: this shell keeps the functions
+                         # it read at start, and the guard begun just before 41d6e38 took a restarted run for closed
+                         # and ended its ORC-01. exec keeps the guard slot's lock, and the swarms it paused stay paused.
+                         g_ver=$(cksum < "$kit/bin/swarm")
                          while :; do
+                           [ "$(cksum < "$kit/bin/swarm")" = "$g_ver" ] || { trap - EXIT; exec "$kit/bin/swarm" guard loop; }
                            [ -s "$(projects_file)" ] && g_lim=$(( g_im * 3 )) || g_lim=3
                            [ "$g_idle" -lt "$g_lim" ] || break
                            record_resources 2>/dev/null || true
@@ -1095,6 +1100,9 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                    echo "swarm: $name is still running: send it the message with SendMessage" >&2; exit 1; fi
                  sid=$(agents_all_json | jq -r --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last | .sessionId // empty')
                  [ -n "$sid" ] || { echo "swarm: no earlier session named $name: hire it instead" >&2; exit 1; }
+                 # A session ended before its first turn has no conversation to resume: claude --bg starts the resume, exits 0,
+                 # and the job fails a moment later ("source session not found"), so the message was lost unseen (varq run).
+                 ls "$(transcripts)"/*/"$sid".jsonl >/dev/null 2>&1 || { echo "swarm: $name ended before its first turn, so there is nothing to resume: hire it again with the whole brief" >&2; exit 1; }
                  # Still running under another name (a resume without -n took an auto title, "release qa-01 stale
                  # brief"): resuming a running session starts a copy, and in the swarmtray run the guard woke two ORC-01s
                  # that way. Leave it be.

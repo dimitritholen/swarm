@@ -282,6 +282,8 @@ function supervised(name, events, opts) {
   const live = path.join(home, 'live.json'), all = path.join(home, 'all.json');
   fs.writeFileSync(live, JSON.stringify((opts && opts.live) || []));
   fs.writeFileSync(all, JSON.stringify([{ name: name + '-ORC-01', id: 'o1', sessionId: 'sid-' + name, startedAt: 1 }]));
+  // Its earlier ORC-01 had a conversation to resume (swarm wake refuses a session with no transcript).
+  fs.mkdirSync(path.join(home, '.claude/projects/p'), { recursive: true }); fs.writeFileSync(path.join(home, '.claude/projects/p/sid-' + name + '.jsonl'), '');
   const e = env(cfg, { HOME: home, SWARM_AGENTS: live, SWARM_AGENTS_ALL: all, SWARM_NOTIFY: path.join(bin, 'notify'), PATH: bin + ':' + process.env.PATH, SWARM_MEM_FREE: '50' });
   const read = (f) => { try { return fs.readFileSync(path.join(bin, f), 'utf8'); } catch (x) { return ''; } };
   return {
@@ -292,6 +294,15 @@ function supervised(name, events, opts) {
     registry: () => fs.readFileSync(path.join(cfg, 'swarm/projects'), 'utf8')
   };
 }
+
+test('swarm wake refuses a session that ended before its first turn: there is nothing to resume', () => {
+  const p = supervised('gh', [{ ts: iso(5), actor: 'gh-ORC-01', type: 'project_start', summary: 'go' }]);
+  // The varq run: DEV-01 was ended within a second of its hire, and the wake that followed lost its brief unseen.
+  fs.writeFileSync(p.e.SWARM_AGENTS_ALL, JSON.stringify([{ name: 'gh-ORC-01', id: 'o1', sessionId: 'sid-gh', startedAt: 1 }, { name: 'gh-DEV-01', id: 'd1', sessionId: 'sid-ghost', startedAt: 2 }]));
+  const r = run(['wake', 'DEV-01', 'TASK #7'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'gh' }) });
+  assert.equal(r.status, 1); assert.match(r.stderr, /gh-DEV-01 ended before its first turn.*hire it again/);
+  assert.equal(p.calls(), '', 'claude was not called');
+});
 
 test('guard supervision: wakes an ended ORC-01 with the replies it has not seen, then waits', () => {
   const p = supervised('sa', [
@@ -1033,6 +1044,22 @@ test('guard: ends when no swarm session runs for guard-idle-min, though projects
   const r = spawnSync(swarm, ['guard', 'loop'], { env: env(cfg, { SWARM_AGENTS: agents }), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 0, 'ended on its own'); assert.equal(r.error, undefined);
   assert.match(fs.readFileSync(path.join(cfg, 'swarm/projects'), 'utf8'), /^gone\t/, 'still registered: the next wake or hire restarts the guard');
+});
+
+test('guard: a kit update while it runs starts it again on the new code', async () => {
+  const cfg = tmp(), copy = tmp(), mark = path.join(cfg, 'reloaded'); fs.mkdirSync(path.join(cfg, 'swarm')); fs.mkdirSync(path.join(copy, 'bin'));
+  const sw = path.join(copy, 'bin/swarm'); fs.copyFileSync(path.join(kit, 'bin/swarm'), sw); fs.chmodSync(sw, 0o755);
+  fs.writeFileSync(path.join(cfg, 'swarm/projects'), 'up\t' + tmp() + '\n'); fs.writeFileSync(path.join(cfg, 'swarm/config'), 'guard-idle-min 1\n');
+  const agents = path.join(cfg, 'agents.json'); fs.writeFileSync(agents, '[]');
+  const g = spawn(sw, ['guard', 'loop'], { env: env(cfg, { SWARM_AGENTS: agents, MARK: mark }), stdio: 'ignore', detached: true });
+  try {
+    await new Promise((r) => setTimeout(r, 1500));
+    // The update: the new code leaves a mark when it starts.
+    fs.writeFileSync(sw, fs.readFileSync(sw, 'utf8').replace('\n', '\n[ -z "${MARK:-}" ] || touch "$MARK"\n'));
+    for (let i = 0; i < 40 && !fs.existsSync(mark); i++) await new Promise((r) => setTimeout(r, 250));
+    assert.ok(fs.existsSync(mark), 'the loop re-ran the changed bin/swarm within a beat');
+    assert.equal(g.exitCode, null, 'and is still beating');
+  } finally { try { process.kill(-g.pid, 'SIGKILL'); } catch (e) {} }
 });
 
 test('guard supervision: a running worker that answered and sits idle is not stuck; one that owes an answer is', () => {
