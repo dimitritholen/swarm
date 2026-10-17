@@ -487,7 +487,7 @@ details>summary:hover{color:var(--accent)}
                     </span>
                   </template>
                   <template data-k="if" value="{{task.hasCommit}}">
-                    <span class="nw" style="display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; color: var(--muted)">
+                    <span class="nw" title="{{task.commitFull}}" style="display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; color: var(--muted)">
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3.5"></circle><path d="M3 12h5.5M15.5 12H21"></path></svg>{{task.commit}}
                     </span>
                   </template>
@@ -1548,7 +1548,7 @@ class Component extends DCLogic {
             people: people, unassigned: !t.dev, roleText: t.role ? t.role.replace('role-', '') : '',
             checksText: passed + '/' + n, checksColor: failed ? 'var(--danger)' : (n && passed === n ? 'var(--l-done)' : 'var(--muted)'),
             hasDecisions: t.decisions.length > 0, decisionCount: t.decisions.length,
-            hasCommit: !!t.commit, commit: t.commit || '',
+            hasCommit: !!t.commit, commit: (t.commit || '').slice(0, 7), commitFull: t.commit || '',
             hasShot: imgsOf(t).length > 0, shotCount: imgsOf(t).length,
             shot: imgsOf(t).length ? Component.src(imgsOf(t)[imgsOf(t).length - 1].path) : '', shotCaption: imgsOf(t).length ? imgsOf(t)[imgsOf(t).length - 1].caption : '', shotPath: imgsOf(t).length ? imgsOf(t)[imgsOf(t).length - 1].path : '',
             updated: hm(t.updated),
@@ -1781,7 +1781,7 @@ class Component extends DCLogic {
       meta.push(refs('blocks', blocksOf(t)));
       meta.push(text('created', hm(t.created), { font: 'var(--mono)', hasSub: true, sub: 'by ' + (t.createdBy || 'ORC-01') }));
       meta.push(text('updated', fmt(t.updated), { font: 'var(--mono)' }));
-      if (t.mergedCommit) meta.push(text('on main', t.mergedCommit, { font: 'var(--mono)', color: 'var(--l-done)' }));
+      if (t.mergedCommit) meta.push(text('on main', t.mergedCommit.slice(0, 7), { font: 'var(--mono)', color: 'var(--l-done)' }));
       if (t.reviewFails || t.testFails) meta.push(text('rework', (t.reviewFails + t.testFails) + '×', { font: 'var(--mono)', color: 'var(--warn)', hasSub: true, sub: t.reviewFails ? 'failed review' : 'failed test' }));
 
       const relations = [];
