@@ -138,3 +138,19 @@ test('a finding keeps its kind, so ux findings get their own label', () => {
   const f = D.derive(D.parseJsonl(log)).tasks[7].findings;
   assert.equal(f.map((x) => x.kind).join(','), 'ux,');
 });
+
+test('a held hire shows until the guard logs room again, and a gate refusal marks the task for re-review', () => {
+  const e = (type, actor, task, data) => JSON.stringify({ ts: '2026-10-17T10:33:00Z', actor, type, task, summary: type, data: data || {} });
+  const head = [e('task_create', 'ky-PLN-01', 8, { title: 't' }), e('merged', 'ky-DEV-02', 8, { commit: '9dc296b' }),
+    e('gate', 'swarm', 8, { why: 'main took a different change in 9dc296b than the reviewed commit cdd1c0b' }),
+    e('hold', 'swarm', null, { session: 'ky-REV-01', why: 'the machine is under strain (yellow: swapping 287 pages/s, load 1.02 per core)' })];
+  // The keyq run: main took a rebased change, and the re-review hire waited for the machine.
+  let m = D.derive(D.parseJsonl(head.join('\n')));
+  assert.equal(m.project.held.session, 'ky-REV-01');
+  assert.match(m.project.held.why, /287 pages\/s/);
+  assert.equal(m.tasks[8].sub, 'regate');
+  assert.match(m.tasks[8].gateWhy, /cdd1c0b/);
+  m = D.derive(D.parseJsonl(head.concat(e('capacity', 'swarm', null), e('review_assign', 'ky-ORC-01', 8, { to: 'ky-REV-01' })).join('\n')));
+  assert.equal(m.project.held, null, 'room again');
+  assert.equal(m.tasks[8].lane, 'review');
+});

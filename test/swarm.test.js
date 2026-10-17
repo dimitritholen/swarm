@@ -1451,3 +1451,17 @@ test('a milestone review or test filed under a done task does not reopen it', ()
   assert.deepEqual(r.lanes, { done: 1 }, 'the done task stays done');
   assert.ok(r.agents.includes('TST-01:idle') && r.agents.includes('QA-01:idle'), r.agents.join(' '));
 });
+
+test('a hire held for lack of room logs one hold, which does not wake ORC-01', () => {
+  const p = supervised('hd', [{ ts: iso(5), actor: 'hd-ORC-01', type: 'project_start', summary: 'go' }],
+    { live: ['DEV-01', 'QA-01', 'TST-01'].map((r, i) => ({ name: 'hd-' + r, id: 'x' + i, state: 'working', status: 'busy' })) });
+  const hire = (s) => run(['worker-flags', s], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_HW: '8 8' }) });
+  assert.match(hire('REV-01').stderr, /at capacity/);
+  assert.match(hire('FED-01').stderr, /at capacity/);
+  const held = p.log().filter((x) => x.type === 'hold');
+  assert.equal(held.length, 1, 'once per held spell');
+  assert.equal(held[0].actor, 'swarm');
+  assert.deepEqual(held[0].data, { session: 'REV-01', why: 'at capacity, 3 workers already run on this machine' });
+  const watch = fs.readFileSync(path.join(kit, 'plugins/swarm-hooks/hooks/event.sh'), 'utf8');
+  assert.doesNotMatch(watch.match(/IN\("reply"[^)]*\)/)[0], /"hold"/, 'not news for ORC-01');
+});

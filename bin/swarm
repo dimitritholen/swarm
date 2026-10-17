@@ -129,7 +129,11 @@ heavy_slots() { v=$(cfg_file_get heavy-slots "$gcfg" || true); [ -z "$v" ] || { 
   case $(profile) in (eco) echo 1 ;; (max) hardware | awk '{ n = int($2 / 2); if (n < 1) n = 1; print n }' ;;
     (*) hardware | awk '{ n = int($2 / 4); m = int($1 / 4); if (m < n) n = m; if (n < 1) n = 1; print n }' ;; esac; }
 # A hire this project was refused for lack of room, so the guard can tell ORC-01 when there is room again.
-refused_mark() { [ ! -d .swarm ] || touch .swarm/refused; }
+# The first refusal for lack of room also logs `hold`, so the dashboard can say the swarm waits for the machine, not
+# for a person. Not a `capacity`: ORC-01 has just read the refusal, and its inbox watcher must not wake it again for it.
+refused_mark() { [ -d .swarm ] || return 0
+  [ -f .swarm/refused ] || "$kit/bin/swarm-log" swarm hold - "Hire of $1 held: $2" "$(jq -cn --arg s "$1" --arg w "$2" '{session: $s, why: $w}')" >/dev/null 2>&1 || true
+  touch .swarm/refused; }
 # This machine's memory in GB and its cores. SWARM_HW="<GB> <cores>" stands in, for the tests.
 hardware() { [ -z "${SWARM_HW:-}" ] || { echo "$SWARM_HW"; return; }
   if [ "$(uname)" = Darwin ]; then echo "$(( $(sysctl -n hw.memsize) / 1073741824 )) $(sysctl -n hw.ncpu)"
@@ -174,9 +178,9 @@ refusal() {
   [ "$(role_of "$1")" != ORC ] || return 0
   if role_off "$(role_of "$1")"; then echo "$(role_of "$1") is switched off for this project (swarm roles): pick a role from swarm roster"; return; fi
   max=$(worker_budget)
-  if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then refused_mark; echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish; the swarm wakes you when there is room"; return; fi
+  if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then refused_mark "$1" "at capacity, $max workers already run on this machine"; echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish; the swarm wakes you when there is room"; return; fi
   st=$(strain)
-  if [ "$(printf '%s\n' "$st" | jq -r .state)" != green ]; then refused_mark; echo "the machine is under strain ($(printf '%s\n' "$st" | jq -r '"\(.state): swapping \(.swap) pages/s, load \(.load) per core"')): wait, or release an idle worker; the swarm wakes you when there is room"; return; fi
+  if [ "$(printf '%s\n' "$st" | jq -r .state)" != green ]; then why="the machine is under strain ($(printf '%s\n' "$st" | jq -r '"\(.state): swapping \(.swap) pages/s, load \(.load) per core"'))"; refused_mark "$1" "$why"; echo "$why: wait, or release an idle worker; the swarm wakes you when there is room"; return; fi
   free=$(mem_free) min=$(min_free)
   if [ "$free" -lt "$min" ]; then echo "low on memory, $free% free (swarm config min-free-mem $min): release an idle worker or wait for one to finish, then hire again"; return; fi
   why=$(over_budget); [ -z "$why" ] || echo "over budget, $why: the user raises it with swarm budget USD"

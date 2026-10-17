@@ -218,6 +218,15 @@ details>summary:hover{color:var(--accent)}
     </section>
   </template>
 
+  <!-- ===== Waiting for machine room banner (a hire held by the resource gate) ===== -->
+  <template data-k="if" value="{{project.isHeld}}">
+    <section aria-label="Waiting for machine room" role="status" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warn) 9%, var(--bg))">
+      <span class="badge" style="color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); font-weight: 600">Waiting for room since {{project.heldTime}}</span>
+      <span style="font-size: 13.5px; font-weight: 500">{{project.heldWhy}}</span>
+      <span style="font-size: 13px; color: var(--muted)">Nobody is stuck: the swarm resumes by itself when the machine has room. Closing apps or sessions you do not need frees it sooner.</span>
+    </section>
+  </template>
+
   <!-- ===== Swarm stopped banner (swarm stop, the dashboard's Stop button) ===== -->
   <template data-k="if" value="{{project.isStopped}}">
     <section aria-label="Swarm stopped" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--danger) 8%, var(--bg))">
@@ -1068,7 +1077,7 @@ const Component = {
   derive(events, tasqx) {
     const ROLES = Component.roles();
     const codeOf = (id) => id.split('-')[0];
-    const project = { name: '', goal: '', phase: null, phases: [], closed: null, paused: null, stopped: null, started: null };
+    const project = { name: '', goal: '', phase: null, phases: [], closed: null, paused: null, held: null, stopped: null, started: null };
     const agents = {}; const tasks = {}; const decisions = []; const advice = []; const escalations = []; const asks = []; const chat = [];
     const agent = (full, ts) => {
       const id = shortId(full);
@@ -1100,6 +1109,12 @@ const Component = {
         case 'project_close': project.closed = Object.assign({ ts: e.ts, summary: e.summary }, d); break;
         case 'pause': project.paused = { ts: e.ts, summary: e.summary }; break;
         case 'resume': project.paused = null; break;
+        // A hire held for lack of room (bin/swarm refused_mark), until the guard logs `capacity`: the swarm waits for the
+        // machine, not for a person.
+        case 'hold': project.held = { ts: e.ts, why: d.why || e.summary, session: d.session || null }; break;
+        case 'capacity': project.held = null; break;
+        // The guard left a merged task to ORC-01: main took a different change than the one reviewed and tested.
+        case 'gate': if (t && t.lane !== 'done') { t.sub = 'regate'; t.gateWhy = d.why || e.summary; } break;
         case 'stop': project.stopped = { ts: e.ts, summary: e.summary }; project.paused = null;
           Object.values(agents).forEach((a) => { if (a.id !== 'ORC-01') Object.assign(a, { status: 'released', task: null, released: e.ts, pending: null }); }); break;
         case 'decision':
@@ -1397,6 +1412,7 @@ class Component extends DCLogic {
 
     const fmt = (iso) => { if (!iso) return ''; const d = new Date(iso); const p = (n) => (n < 10 ? '0' : '') + n; return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); };
     const hm = (iso) => fmt(iso).slice(0, 5);
+    const heldText = (h) => (h.session ? 'Hire of ' + SwarmDerive.shortId(h.session) + ' held: ' : 'A hire is held: ') + h.why.replace(/swapping (\d+) pages\/s/, 'moving $1 memory pages a second to disk');
     const sid = SwarmDerive.shortId;
     const monoOf = (id) => { if (!id) return ''; const p = id.split('-'); const n = +(p[1] || 1); return p[0] === 'ORC' ? 'ORC' : p[0] + (n > 1 ? n : ''); };
     const keyOf = (id) => AG[id] ? AG[id].key : ((Component.roles()[id.split('-')[0]] || [0, 'build'])[1]);
@@ -1421,7 +1437,8 @@ class Component extends DCLogic {
       awaiting_tester: { label: 'awaiting tester', color: 'var(--muted)' },
       testing: { label: 'testing', color: 'var(--l-test)', pulse: true },
       awaiting_merge: { label: 'awaiting MERGE', color: 'var(--muted)' },
-      merged: { label: 'merged · awaiting completion', color: 'var(--l-done)' }
+      merged: { label: 'merged · awaiting completion', color: 'var(--l-done)' },
+      regate: { label: 'merged · needs re-review', color: 'var(--warn)' }
     };
     const urgColor = (u) => u >= 12 ? 'var(--danger)' : (u >= 6 ? 'var(--warn)' : 'var(--quiet)');
     const urgPct = (u) => Math.min(u / 12, 1) * 100;
@@ -1486,7 +1503,7 @@ class Component extends DCLogic {
             hasUrg: !!(hasTasqx && t.tq), priority: t.tq ? t.tq.priority : '', urgency: t.tq ? t.tq.urgency.toFixed(1) : '',
             prioColor: prioColor(t.tq && t.tq.priority), urgPct: urgPct(t.tq ? t.tq.urgency : 0), urgColor: urgColor(t.tq ? t.tq.urgency : 0),
             hasState: !!sub, stateLabel: sub ? sub.label : '', stateColor: sub ? sub.color : 'transparent', stateDotCls: sub && sub.pulse ? 'pulse' : '',
-            stateTitle: t.ruling ? t.ruling.summary : (t.stalled ? t.stalled.summary : ''),
+            stateTitle: t.ruling ? t.ruling.summary : (t.stalled ? t.stalled.summary : (t.sub === 'regate' ? 'Not completed automatically: the code merged to main differs from the commit that was reviewed and tested (often a fix made while rebasing). ORC-01 has the merged code reviewed again. ' + t.gateWhy : '')),
             border: att ? 'color-mix(in srgb, ' + (t.sub === 'rework' && !t.stalled ? 'var(--warn)' : 'var(--danger)') + ' 45%, var(--line))' : 'var(--line)',
             hasMilestone: !!t.milestone, milestone: t.milestone || '',
             tags: tags, isWaiting: waiting, waitingText: t.dependsOn.filter((b) => byId[b] && byId[b].lane !== 'done').map((b) => '#' + b).join(' '),
@@ -1542,6 +1559,7 @@ class Component extends DCLogic {
     const lastTs = M.events.length ? M.events[M.events.length - 1].ts : null;
     const project = {
       name: P.name, goal: P.goal, isClosed: !!P.closed,
+      isHeld: !!P.held && !P.paused && !P.closed && !P.stopped, heldTime: P.held ? hm(P.held.ts) : '', heldWhy: P.held ? heldText(P.held) : '',
       isPaused: !!P.paused && !P.closed, pausedTime: P.paused ? hm(P.paused.ts) : '', pausedSummary: P.paused ? P.paused.summary : '',
       isStopped: !!P.stopped && !P.closed, stoppedTime: P.stopped ? hm(P.stopped.ts) : '', stoppedSummary: P.stopped ? P.stopped.summary : '',
       closedTime: P.closed ? hm(P.closed.ts) : '', closedSummary: P.closed ? P.closed.summary : '',
