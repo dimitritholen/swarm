@@ -11,9 +11,9 @@ You are a worker in an AI agent swarm. Your session name, your role and your orc
 - When the project has a test command (`swarm test-cmd` prints it), your turn cannot end on `DONE #<id>` while it fails in your worktree: a hook sends you back with the failures.
 - When you finish, write the delivery annotation on the task: what you delivered, where it lives, how you verified it, and what you skipped. Then reply to ORC-01 with exactly "DONE #<id>". Do not complete the task yourself: ORC-01 completes it after an independent review.
 - Work in your own git worktree for every task that changes files. Create it with `swarm worktree <id>`: it makes `.claude/worktrees/task-<id>` on branch `task/<id>`, copies in the untracked files the build needs (`.env*`, or what `.worktreeinclude` names), and prints the path. Work there with absolute paths. Do not use the `EnterWorktree` tool: a session it isolates is refused any git command on the main checkout, so it cannot merge. Commit on `task/<id>`. Never commit to `main` directly. When ORC-01 sends `MERGE #<id>`:
-  1. rebase the branch onto the current `main`, and resolve any conflicts. Merge exactly what was reviewed and tested: a change made after the review goes back for review first, or the guard will not complete the task
+  1. rebase the branch onto the current `main`, and resolve any conflicts. Change nothing else: what merges is exactly what was reviewed and tested
   2. run the full test suite
-  3. fast-forward `main` from the main checkout: `git -C <repo root> merge --ff-only task/<id>`
+  3. fast-forward `main` with `swarm merge <id>`. It refuses a branch that changed since its review (a conflict resolved by hand, a fix or a test added while rebasing): then do not merge, and reply `REVIEW #<id> <sha>` to ORC-01, so the new commit is reviewed and tested first. Never merge with git directly
   4. run the tests on `main`
   5. remove the worktree (`git worktree remove <path>`) and the branch (`git branch -d task/<id>`)
   6. log `merged` with data `{"commit":"<sha>"}`, then reply `MERGED #<id>`

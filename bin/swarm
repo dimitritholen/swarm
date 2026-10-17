@@ -402,9 +402,12 @@ merge_gate() {
   [ -n "$b" ] || { echo "main's state before the merge of $3 is unknown"; return; }
   # -U0: without context lines, a clean rebase over a neighbouring change keeps its patch id (pickq run: a rebased
   # #1689, the same change, was gated).
+  same_change "$1" "$r" "$b" "$c" || echo "main took a different change in $3 than the reviewed commit $2"; }
+# same_change DIR REVIEWED BASE COMMIT: COMMIT adds to BASE exactly the change REVIEWED made to its own base.
+same_change() {
   pid() { git -C "$1" diff -U0 "$2" "$3" 2>/dev/null | git -C "$1" patch-id --stable 2>/dev/null | cut -d' ' -f1; }
-  got=$(pid "$1" "$b" "$c") want=$(pid "$1" "$(git -C "$1" merge-base "$r" "$b" 2>/dev/null || echo "$r")" "$r")
-  [ -n "$want" ] && [ "$got" = "$want" ] || echo "main took a different change in $3 than the reviewed commit $2"; }
+  got=$(pid "$1" "$3" "$4") want=$(pid "$1" "$(git -C "$1" merge-base "$2" "$3" 2>/dev/null || echo "$2")" "$2")
+  [ -n "$want" ] && [ "$got" = "$want" ]; }
 supervise_tick() {
   rf=$(projects_file); [ -s "$rf" ] || return 0
   sd=$(dirname "$gcfg")/supervise; mkdir -p "$sd"; now=$(date +%s); hb=$(cfg_file_get heartbeat-min "$gcfg" || echo 20)
@@ -1136,6 +1139,26 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
   verify)        # After (or during) a run: the log against tasqx, git and .swarm/artifacts, through the dashboard's own rules.
                  command -v tasqx >/dev/null && tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1 || true
                  exec node "$kit/test/verify-run.js" . ;;
+  merge)         # swarm merge <task-id>: the builder's MERGE step. Fast-forwards main to task/<id> only when the branch
+                 # holds exactly the change its last review_pass named (a clean rebase keeps it), and that a test_pass named
+                 # when a test was assigned. Anything changed since goes back for review before main takes it: in the keyq
+                 # run two builders added a test while rebasing and merged it unreviewed.
+                 case "${2:-}" in (''|*[!0-9A-Za-z_-]*) echo "usage: swarm merge <task-id>" >&2; exit 1 ;; esac
+                 root=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||') && [ -n "$root" ] || { echo "swarm: not in a git repository" >&2; exit 1; }
+                 tip=$(git -C "$root" rev-parse -q --verify "refs/heads/task/$2") || { echo "swarm: no branch task/$2" >&2; exit 1; }
+                 last=$(jq -c --arg t "$2" 'select(.type == "project_start" or .task == $t)' "$root/.swarm/events.jsonl" 2>/dev/null |
+                   jq -sc '(map(.type) | rindex("project_start") // -1) as $s | .[($s + 1):] |
+                     {r: ([.[] | select(.type == "review_pass") | .data.commit // empty] | last), t: ([.[] | select(.type == "test_pass") | .data.commit // empty] | last),
+                      tested: any(.[]; .type == "test_assign")}')
+                 rv=$(printf '%s\n' "$last" | jq -r '.r // empty'); ts=$(printf '%s\n' "$last" | jq -r '.t // empty')
+                 [ -n "$rv" ] || { echo "swarm: #$2 has no review_pass with a commit: it cannot merge before its review" >&2; exit 1; }
+                 r=$(git -C "$root" rev-parse -q --verify "$rv^{commit}") || { echo "swarm: the reviewed commit $rv is not in the repo" >&2; exit 1; }
+                 if [ "$(printf '%s\n' "$last" | jq .tested)" = true ] && [ "$(git -C "$root" rev-parse -q --verify "$ts^{commit}" 2>/dev/null)" != "$r" ]; then
+                   echo "swarm: the tested commit ${ts:-(none)} is not the reviewed commit $rv: #$2 needs its test on $rv before it merges" >&2; exit 1; fi
+                 git -C "$root" merge-base --is-ancestor main "$tip" || { echo "swarm: task/$2 is not on top of main: rebase it onto main first" >&2; exit 1; }
+                 same_change "$root" "$r" "$(git -C "$root" rev-parse main)" "$tip" || {
+                   echo "swarm: task/$2 changed since its review (reviewed $rv, now $tip). Do not merge: reply to ORC-01 with REVIEW #$2 $tip, so the new commit is reviewed and tested first" >&2; exit 1; }
+                 git -C "$root" merge -q --ff-only "task/$2" && echo "merged task/$2 at $tip" ;;
   worktree)      # swarm worktree <task-id>: the task's git worktree, made one way for every worker, from the repo root on branch
                  # task/<id>, with the untracked files a build needs copied in: what .worktreeinclude names (Claude Code's
                  # convention, gitignore syntax), else every .env* file. Prints its path. Again for the same task: the same path.

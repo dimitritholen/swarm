@@ -1514,3 +1514,48 @@ test('swarm-log refuses an event type outside the contract, and knows the same t
   const known = [...new Set((v.match(/const KNOWN = \[\.\.\.new Set\('([^']+)'/)[1] + ' ' + v.match(/const KIT = '([^']+)'/)[1]).split(' '))].sort();
   assert.deepEqual(own, known);
 });
+
+test('swarm merge fast-forwards main only to the change that was reviewed and tested', () => {
+  const dir = path.join(tmp(), 'mg'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true });
+  const r = repo(dir); r.commit('a.txt', 'a\n');
+  const ev = [{ actor: 'mg-ORC-01', type: 'project_start', task: null }];
+  const add = (actor, type, task, commit) => ev.push({ actor, type, task, data: commit ? { commit } : {} });
+  const save = () => fs.writeFileSync(path.join(dir, '.swarm/events.jsonl'), ev.map((e) => JSON.stringify(Object.assign({ ts: iso(1), summary: e.type }, e))).join('\n') + '\n');
+  const merge = (id) => run(['merge', id], { cwd: dir, env: env(tmp(), { SWARM_PREFIX: 'mg' }) });
+  // #5: reviewed and tested at r5, then main moves on and the branch is rebased cleanly: the same change, merged.
+  r.git('checkout', '-q', '-b', 'task/5'); const r5 = r.commit('five.txt', '5\n');
+  add('mg-QA-01', 'review_pass', '5', r5); add('mg-ORC-01', 'test_assign', '5'); add('mg-TST-01', 'test_pass', '5', r5);
+  r.git('checkout', '-q', 'main'); r.commit('b.txt', 'b\n'); r.git('checkout', '-q', 'task/5'); r.git('rebase', '-q', 'main'); r.git('checkout', '-q', 'main');
+  save(); let m = merge('5');
+  assert.equal(m.status, 0, m.stderr); assert.equal(r.git('rev-parse', 'main'), r.git('rev-parse', 'task/5'));
+  // #6: a test added while rebasing (the keyq run, #1727 and #1728): refused before main takes it, sent back for review.
+  r.git('checkout', '-q', '-b', 'task/6'); const r6 = r.commit('six.txt', '6\n');
+  add('mg-QA-01', 'review_pass', '6', r6); add('mg-ORC-01', 'test_assign', '6'); add('mg-TST-01', 'test_pass', '6', r6);
+  r.commit('six.test.txt', 'covers 5 and 6 together\n'); r.git('checkout', '-q', 'main'); save();
+  const before = r.git('rev-parse', 'main'); m = merge('6');
+  assert.equal(m.status, 1); assert.match(m.stderr, /changed since its review/); assert.match(m.stderr, /REVIEW #6 [0-9a-f]{40}/);
+  assert.equal(r.git('rev-parse', 'main'), before, 'main untouched');
+  // #7: tested on an older commit than the one reviewed; #8: never reviewed.
+  r.git('checkout', '-q', '-b', 'task/7'); const t7 = r.commit('seven.txt', '7\n'); const r7 = r.commit('seven.txt', '7b\n'); r.git('checkout', '-q', 'main');
+  add('mg-QA-01', 'review_pass', '7', r7); add('mg-ORC-01', 'test_assign', '7'); add('mg-TST-01', 'test_pass', '7', t7); save();
+  assert.match(merge('7').stderr, /tested commit .* is not the reviewed commit/);
+  r.git('branch', 'task/8'); assert.match(merge('8').stderr, /no review_pass/);
+});
+
+test('merge gate: after a gate, a re-review and a re-test of the merged commit let the guard complete the task', () => {
+  const p = supervised('rg', [{ ts: iso(40), actor: 'rg-ORC-01', type: 'project_start', summary: 'go' }], { live: [{ name: 'rg-ORC-01', status: 'busy' }] });
+  fs.writeFileSync(path.join(p.e.PATH.split(':')[0], 'tasqx'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const g = repo(p.dir);
+  const add = (e) => fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify(Object.assign({ ts: iso(0), summary: e.type, data: {} }, e)) + '\n');
+  // The keyq run, #1728: reviewed and tested at r, a test added while rebasing, merged at m.
+  g.git('checkout', '-qb', 'task/9'); const r = g.commit('count.js', 'count\n');
+  add({ actor: 'rg-QA-01', type: 'review_pass', task: '9', data: { commit: r } }); add({ actor: 'rg-ORC-01', type: 'test_assign', task: '9', data: { to: 'rg-TST-01' } });
+  add({ actor: 'rg-TST-01', type: 'test_pass', task: '9', data: { commit: r } });
+  const m = g.commit('count.test.js', 'covers --count with --sort\n'); g.git('checkout', '-q', 'main'); g.git('merge', '-q', '--ff-only', 'task/9');
+  add({ actor: 'rg-DEV-01', type: 'merged', task: '9', data: { commit: m } });
+  assert.equal(p.tick(), 'gate rg #9'); assert.equal(p.log().filter((x) => x.type === 'gate').length, 1);
+  add({ actor: 'rg-QA-01', type: 'review_pass', task: '9', data: { commit: m } });
+  assert.equal(p.tick(), '', 'a re-review alone is not enough: the tested commit is still the old one');
+  add({ actor: 'rg-TST-01', type: 'test_pass', task: '9', data: { commit: m } });
+  assert.equal(p.tick(), 'complete rg #9');
+});
