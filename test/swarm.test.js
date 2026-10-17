@@ -1573,3 +1573,19 @@ test('ORC-01 starts fresh past 110k tokens by default, where re-reading its cont
   ctx(100); assert.equal(p.tick(), '', 'under the limit');
   ctx(115); assert.match(p.tick(), /^orc_stop fk/);
 });
+
+test('swarm-hooks: a message to a swarm session that has ended is refused, so it is woken with the swarm\'s settings', () => {
+  const root = path.join(tmp(), 'sm'), agents = path.join(tmp(), 'agents.json');
+  fs.writeFileSync(agents, JSON.stringify([{ name: 'sm-ORC-01', status: 'idle', pid: 11 }, { name: 'sm-QA-01', status: 'busy', pid: 12 }, { name: 'brain', status: 'idle', pid: 13 }]));
+  const send = (from, to) => (JSON.parse(spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], {
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to, message: 'MERGE #5' }, cwd: root }), encoding: 'utf8',
+    env: Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: root, SWARM_SESSION: from, SWARM_AGENTS: agents }) }).stdout || '{}').hookSpecificOutput || {});
+  // The keyq run: ORC-01 sent MERGE to a builder whose session had ended; Claude Code resumed it with the user's own
+  // setup (every MCP server and claude.ai connector, the user's CLAUDE.md), 45k tokens more on every step after.
+  const d = send('sm-ORC-01', 'sm-DEV-01');
+  assert.equal(d.permissionDecision, 'deny'); assert.match(d.permissionDecisionReason, /sm-DEV-01 has ended.*swarm wake DEV-01 "<your message>"/);
+  assert.match(send('sm-DEV-01', 'sm-ORC-02').permissionDecisionReason || '', /has ended.*swarm-log/, 'a worker logs its reply instead');
+  assert.equal(send('sm-ORC-01', 'sm-QA-01').permissionDecision, undefined, 'running: sent as usual');
+  assert.equal(send('sm-ORC-01', 'sm-QA-01 [3fa9c1]').permissionDecision, undefined, 'with a ref');
+  assert.equal(send('sm-ORC-01', 'brain').permissionDecision, undefined, 'not this swarm\'s session: not the hook\'s business');
+});

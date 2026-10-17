@@ -54,6 +54,19 @@ consent() { c=$(code_of "$1")
 case $event in
   PreToolUse)
     case $(printf '%s' "$in" | jq -r '.tool_name // ""') in
+      SendMessage)
+        # A message to a session of this swarm that has ended resumes it with Claude Code's defaults, not the swarm's
+        # settings: in the keyq run a builder came back with the user's own MCP servers, claude.ai connectors and
+        # CLAUDE.md, 45k tokens more on every step and tools it must not have. swarm wake resumes it with them.
+        to=$(printf '%s' "$in" | jq -r '.tool_input.to // ""' | sed 's/ \[[^]]*\]$//') p=${SWARM_SESSION%-*-*}
+        case $to in "$p"-[A-Z]*-[0-9]*) ;; *) exit 0 ;; esac
+        if [ -n "${SWARM_AGENTS:-}" ]; then live=$(cat "$SWARM_AGENTS"); else live=$(claude agents --json 2>/dev/null || echo '[]'); fi
+        printf '%s' "$live" | jq -e --arg n "$to" 'any(.[]; .name == $n and .pid != null and .status != null)' >/dev/null 2>&1 && exit 0
+        case $SWARM_SESSION in
+          *-ORC-[0-9]*) r="$to has ended: a message would restart it without the swarm's settings. Run: swarm wake ${to#"$p"-} \"<your message>\"" ;;
+          *) r="$to has ended: a message would restart it without the swarm's settings. Log your reply with swarm-log (reply, delivered, blocked, ...) and end your turn: the swarm guard wakes it with the log" ;;
+        esac
+        jq -cn --arg r "$r" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'; exit 0 ;;
       Bash)
         cmd=$(printf '%s' "$in" | jq -r '.tool_input.command // ""') s='(^|[;&|(`[:space:]])'
         ! printf '%s' "$cmd" | grep -qE "${s}git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+push([[:space:]]|\$)" || deny "git push is outward-facing"
