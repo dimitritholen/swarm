@@ -535,7 +535,7 @@ ROWS
     if [ -n "$why" ]; then
       if [ $why = unseen ]; then msg="The swarm guard woke you: your session had ended, and these came in after your last turn:
 $(printf '%s\n' "$r" | jq -r '.unseen[-12:][] | "- " + .')
-Act on them, then go on with the plan.$(printf '%s\n' "$r" | jq -r 'if any(.unseen[]; test(" user_message msg-")) then "\nAnswer each user_message in the chat: swarm chat msg-<n> \"<reply>\"" else "" end')$(printf '%s\n' "$r" | jq -r 'if (.stuck | length) > 0 then "\nThese workers look stuck:\n" + (.stuck | map("- " + .) | join("\n")) else "" end')"
+Act on them, then go on with the plan.$(printf '%s\n' "$r" | jq -r 'if any(.unseen[]; test(" user_message msg-")) then "\nAnswer each user_message in the chat, in Markdown through stdin: swarm chat msg-<n> - <<'EOF' (your reply, then EOF)" else "" end')$(printf '%s\n' "$r" | jq -r 'if (.stuck | length) > 0 then "\nThese workers look stuck:\n" + (.stuck | map("- " + .) | join("\n")) else "" end')"
       elif [ $why = fresh ]; then msg="The swarm guard restarted you fresh: the ORC-01 before you had grown too large. Go on with the plan from tasqx and the log."
       elif [ $why = close ]; then msg="The swarm guard woke you: every task is complete and the last acceptance is ACCEPT, so the project is done. Close it now (<method> step 7): the delivery summary in tasqx, swarm release for every worker still hired, then log project_close with its data."
       elif [ $why = stuck ]; then msg="The swarm guard woke you: these workers look stuck:
@@ -1062,10 +1062,12 @@ $3"
 Answer them with: swarm chat $id \"<your reply>\" (a sentence or two), and act on it as their direction." </dev/null >/dev/null 2>&1 || true
                  fi
                  echo "$id" ;;
-  chat)          # swarm chat MSG-ID "<reply>": ORC-01's answer to your chat message MSG-ID, shown in the dashboard's chat.
-                 case "${2:-}" in (msg-[0-9]*) ;; (*) echo "usage: swarm chat msg-<n> \"<reply>\"" >&2; exit 1 ;; esac
-                 [ -n "${3:-}" ] || { echo "usage: swarm chat msg-<n> \"<reply>\"" >&2; exit 1; }
-                 "$kit/bin/swarm-log" ORC-01 chat - "$3" "$(jq -cn --arg r "$2" '{re: $r}')"; echo "answered $2" ;;
+  chat)          # swarm chat MSG-ID "<reply>": ORC-01's answer to your chat message MSG-ID, shown in the dashboard's chat as
+                 # Markdown. A reply of - is read from stdin, so a quoted heredoc carries backticks the shell would run.
+                 case "${2:-}" in (msg-[0-9]*) ;; (*) echo "usage: swarm chat msg-<n> \"<reply>\" (or - for stdin)" >&2; exit 1 ;; esac
+                 text=${3:-}; [ "$text" != - ] || text=$(cat)
+                 [ -n "$text" ] || { echo "usage: swarm chat msg-<n> \"<reply>\" (or - for stdin)" >&2; exit 1; }
+                 "$kit/bin/swarm-log" ORC-01 chat - "$text" "$(jq -cn --arg r "$2" '{re: $r}')"; echo "answered $2" ;;
   answer)        # swarm answer ESC-ID "<answer>": your answer to an open escalation (the dashboard's answer buttons call it).
                  # Logged as an `answer` event that resolves it; an ended ORC-01 is woken with it at once, a running one reads
                  # it in the log.

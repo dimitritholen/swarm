@@ -85,6 +85,12 @@ details>summary:hover{color:var(--accent)}
 @keyframes sw-in{from{transform:translateX(28px);opacity:0}}
 @keyframes sw-fade{from{opacity:0}}
 @keyframes sw-dot{0%,60%,100%{transform:none;opacity:.35}30%{transform:translateY(-4px);opacity:1}}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}.md p,.md ul,.md ol,.md pre,.md h1,.md h2,.md h3{margin:0 0 8px}
+.md ul,.md ol{padding-left:18px}.md li{margin:2px 0}.md li::marker{color:var(--muted)}
+.md h1,.md h2,.md h3{font-size:13.5px;font-weight:650;letter-spacing:-.005em}.md h1{font-size:15px}.md h2{font-size:14px}
+.md strong{font-weight:650}.md a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.md code{font-family:var(--mono);font-size:.86em;padding:1px 5px;border-radius:5px;background:color-mix(in srgb,var(--ink) 7%,transparent);white-space:nowrap}
+.md pre{padding:9px 11px;border-radius:8px;background:var(--bg);border:1px solid var(--line);overflow-x:auto}.md pre code{padding:0;background:none;font-size:12px;white-space:pre}
 .typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:sw-dot 1.2s ease-in-out infinite}.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
 .pulse{animation-delay:var(--pd,0ms)}
 .still{animation:none}
@@ -985,8 +991,8 @@ details>summary:hover{color:var(--accent)}
             </div>
           </template>
           <template data-k="if" value="{{m.theirs}}">
-            <div style="align-self: flex-start; max-width: 85%; display: flex; flex-direction: column; gap: 2px">
-              <span style="padding: 8px 11px; border-radius: 12px 12px 12px 4px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere">{{m.text}}</span>
+            <div style="align-self: flex-start; max-width: 92%; display: flex; flex-direction: column; gap: 2px">
+              <div class="md" data-md="{{m.text}}" style="padding: 9px 13px; border-radius: 12px 12px 12px 4px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere"></div>
               <span style="font-family: var(--mono); font-size: 10.5px; color: var(--faint)">ORC-01 · {{m.time}}</span>
             </div>
           </template>
@@ -1248,7 +1254,37 @@ function parseJsonl(text) {
   return String(text).split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch (e) { return []; } });
 }
 
-const api = { derive: (ev, tq) => Component.derive(ev, tq), roles: () => Component.roles(), tasqxAdapter: tasqxAdapter, parseJsonl: parseJsonl, shortId: shortId };
+// ORC-01's chat replies are Markdown: a small, safe subset as a tree the page builds with textContent (never HTML).
+// Blocks: paragraphs (a single newline breaks the line), - or * lists, 1. lists, ``` code, # to ### headings.
+// Inline: `code`, **bold**, *italic* or _italic_, and [text](http(s) link); anything else stays plain text.
+function inline(line) {
+  const out = [], re = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?![\w_])/g;
+  let at = 0, m;
+  while ((m = re.exec(line))) {
+    if (m.index > at) out.push({ t: 'text', text: line.slice(at, m.index) });
+    out.push(m[1] != null ? { t: 'code', text: m[1] } : m[2] != null ? { t: 'b', text: m[2] } : m[3] != null ? { t: 'a', text: m[3], href: m[4] } : { t: 'i', text: m[5] != null ? m[5] : m[6] });
+    at = re.lastIndex;
+  }
+  if (at < line.length) out.push({ t: 'text', text: line.slice(at) });
+  return out;
+}
+function markdown(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n'), out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) { const code = []; while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]); out.push({ t: 'code', text: code.join('\n') }); continue; }
+    let m = /^(#{1,3})\s+(.*)$/.exec(l); if (m) { out.push({ t: 'h', level: m[1].length, inl: inline(m[2]) }); continue; }
+    const li = /^\s*(?:[-*]|(\d+)[.)])\s+(.*)$/.exec(l);
+    if (li) { const t = li[1] ? 'ol' : 'ul', last = out[out.length - 1];
+      (last && last.t === t && last.open ? last : (out.push({ t: t, items: [], open: true }), out[out.length - 1])).items.push(inline(li[2])); continue; }
+    if (!l.trim()) { out.forEach((b) => { b.open = false; }); continue; }
+    const last = out[out.length - 1];
+    if (last && last.t === 'p' && last.open) last.lines.push(inline(l)); else out.push({ t: 'p', lines: [inline(l)], open: true });
+  }
+  return out.map((b) => { delete b.open; return b; });
+}
+
+const api = { markdown: markdown, derive: (ev, tq) => Component.derive(ev, tq), roles: () => Component.roles(), tasqxAdapter: tasqxAdapter, parseJsonl: parseJsonl, shortId: shortId };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SwarmDerive = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -2050,6 +2086,30 @@ function placeholders() {
   });
 }
 window.addEventListener('sw-render', placeholders);
+
+/* ------------------------------------------- Markdown in ORC-01's chat replies
+ * An element with data-md gets its text as Markdown (SwarmDerive.markdown), built node by node with textContent: the
+ * log is never parsed as HTML. Rebuilt only when its text changes. */
+function renderMarkdown() {
+  const el = (tag, text) => { const n = document.createElement(tag); if (text != null) n.textContent = text; return n; };
+  const inl = (parts) => parts.map((p) => {
+    if (p.t === 'text') return document.createTextNode(p.text);
+    if (p.t === 'a') { const a = el('a', p.text); a.href = p.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
+    return el({ b: 'strong', i: 'em', code: 'code' }[p.t], p.text);
+  });
+  document.querySelectorAll('#app [data-md]').forEach((box) => {
+    const src = box.getAttribute('data-md');
+    if (box.dataset.mdShown === src && box.firstChild) return; box.dataset.mdShown = src;
+    box.replaceChildren(...window.SwarmDerive.markdown(src).map((b) => {
+      if (b.t === 'code') { const pre = el('pre'); pre.append(el('code', b.text)); return pre; }
+      if (b.t === 'h') { const h = el('h' + b.level); h.append(...inl(b.inl)); return h; }
+      if (b.t === 'ul' || b.t === 'ol') { const l = el(b.t); b.items.forEach((it) => { const li = el('li'); li.append(...inl(it)); l.append(li); }); return l; }
+      const p = el('p'); b.lines.forEach((ln, i) => { if (i) p.append(el('br')); p.append(...inl(ln)); }); return p;
+    }));
+  });
+}
+window.addEventListener('sw-render', renderMarkdown);
+renderMarkdown();
 placeholders();
 
 </script>

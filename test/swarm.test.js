@@ -1493,3 +1493,12 @@ test('release and close clear a session\'s job scratch folder, and close removes
   const v = JSON.parse(spawnSync('node', [path.join(kit, 'test/verify-run.js'), p.dir], { encoding: 'utf8' }).stdout);
   assert.ok(v.issues.includes('left after the close: 1 task branches (task/2), 0 extra worktrees'), v.issues.join('; '));
 });
+
+test('swarm chat takes a Markdown reply on stdin, so backticks reach the dashboard instead of the shell', () => {
+  const p = supervised('cm', [{ ts: iso(5), actor: 'cm-ORC-01', type: 'project_start', summary: 'go' }]);
+  const reply = 'keyq is **nearly done**:\n\n- `--sort` and `--limit` merged\n- README in review';
+  const r = spawnSync('sh', ['-c', `"${swarm}" chat msg-3 - <<'EOF'\n${reply}\nEOF`], { cwd: p.dir, encoding: 'utf8', env: Object.assign({}, p.e, { SWARM_SESSION: 'cm-ORC-01' }) });
+  assert.equal(r.status, 0, r.stderr);
+  const e = p.log().pop(); assert.deepEqual([e.type, e.summary, e.data.re], ['chat', reply, 'msg-3']);
+  assert.equal(run(['chat', 'msg-4', '-'], { cwd: p.dir, env: p.e, input: '' }).status, 1, 'an empty reply is refused');
+});

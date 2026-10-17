@@ -154,3 +154,21 @@ test('a held hire shows until the guard logs room again, and a gate refusal mark
   assert.equal(m.project.held, null, 'room again');
   assert.equal(m.tasks[8].lane, 'review');
 });
+
+test('markdown for ORC-01\'s chat replies: blocks and inline marks, and nothing executable', () => {
+  const md = (x) => JSON.parse(JSON.stringify(D.markdown(x)));
+  const b = md('Status of **keyq**:\n\n- `--sort` merged\n- see [spec](https://example.com/s)\n\n1. review\n2. test\n\n```\nnpm test\n```\n### Next\nline one\nline two');
+  assert.deepEqual(b.map((x) => x.t), ['p', 'ul', 'ol', 'code', 'h', 'p']);
+  assert.deepEqual(b[0].lines[0].map((s) => [s.t, s.text]), [['text', 'Status of '], ['b', 'keyq'], ['text', ':']]);
+  assert.deepEqual(b[1].items[0].map((s) => s.t), ['code', 'text']);
+  assert.deepEqual(b[1].items[1][1], { t: 'a', text: 'spec', href: 'https://example.com/s' });
+  assert.equal(b[2].items.length, 2);
+  assert.equal(b[3].text, 'npm test');
+  assert.equal(b[4].level, 3);
+  assert.equal(b[5].lines.length, 2, 'a single newline is a line break');
+  // A javascript: link stays text, and HTML is just text (the page sets textContent, never innerHTML).
+  const x = md('[x](javascript:alert(1)) <img src=x onerror=alert(1)>');
+  assert.ok(x[0].lines[0].every((s) => s.t === 'text'));
+  assert.equal(x[0].lines[0].map((s) => s.text).join(''), '[x](javascript:alert(1)) <img src=x onerror=alert(1)>');
+  assert.deepEqual(md('a *b* c_d_e').map((y) => y[0] ? y : y.lines[0].map((s) => s.t))[0], ['text', 'i', 'text'], 'snake_case is not italic');
+});

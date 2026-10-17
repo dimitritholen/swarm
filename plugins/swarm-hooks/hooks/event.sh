@@ -166,7 +166,7 @@ case $event in
         | "- \(.data.id) (\(.ts[11:16])): \(.data.text)"' "$log" 2>/dev/null)
       if [ -n "$chat" ]; then
         printf '%s\n' "$chat" | sed -n 's/^- \(msg-[0-9]*\) .*/\1/p' >> "$root/.swarm/chat-wakes"
-        printf 'The user wrote to you on the dashboard:\n%s\nAnswer each with: swarm chat <msg id> "<your reply>" (a sentence or two), and act on it as their direction.\n' "$chat" >&2
+        printf 'The user wrote to you on the dashboard:\n%s\nAnswer each in Markdown, short and plain, through stdin: swarm chat <msg id> - <<'EOF' (your reply, then EOF on its own line), and act on it as their direction.\n' "$chat" >&2
         exit 2
       fi
       if [ -n "$new" ] || { [ -n "$stuck" ] && [ "$stuck" != "$stuck0" ]; }; then
