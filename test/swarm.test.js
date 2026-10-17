@@ -87,6 +87,23 @@ test('swarm-log prefixes an unprefixed actor and leaves the rest alone', () => {
   assert.deepEqual(actors, ['my-proj-ORC-01', 'my-proj-DEV-01', 'swarm']);
 });
 
+test('swarm-log refuses a review_pass while a check of the task is still open in tasqx', () => {
+  const dir = path.join(tmp(), 'rp'); const bin = path.join(dir, 'bin'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true }); fs.mkdirSync(bin);
+  const logf = path.join(dir, '.swarm/events.jsonl');
+  // The valq run: QA-01 passed #1747 with all five checks still open, and the guard completed it.
+  fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh
+case $2 in 7) echo '{"checks":[{"position":1,"state":"passed"},{"position":2,"state":"open"},{"position":3,"state":"open"}]}' ;;
+  8) echo '{"checks":[{"position":1,"state":"passed"},{"position":2,"state":"failed"}]}' ;; *) exit 1 ;; esac
+`, { mode: 0o755 });
+  const log = (...a) => spawnSync(path.join(kit, 'bin/swarm-log'), a, { cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { SWARM_LOG: logf, PATH: bin + ':' + process.env.PATH }) });
+  const r = log('rp-QA-01', 'review_pass', '7', 'PASS');
+  assert.equal(r.status, 2); assert.match(r.stderr, /#7 still has open checks in tasqx \(check 2, 3\).*tasqx_set_check/);
+  assert.equal(log('rp-QA-01', 'review_pass', '8', 'PASS').status, 0, 'every check recorded');
+  assert.equal(log('rp-QA-01', 'review_pass', '9', 'PASS').status, 0, 'a task tasqx does not know');
+  assert.equal(log('rp-QA-01', 'review_fail', '7', 'FAIL').status, 0, 'a fail is never held up');
+  assert.deepEqual(fs.readFileSync(logf, 'utf8').trim().split('\n').map((l) => JSON.parse(l).task), ['8', '9', '7']);
+});
+
 test('dashboard: a pause shows until its resume, and `swarm` is not a team member', () => {
   const page = fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8');
   const block = page.split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0];

@@ -38,6 +38,13 @@ esac
 if [ -n "$need" ] && ! printf '%s' "${5:-null}" | jq -e "($need) // false | if type == \"string\" then length > 0 else . end" >/dev/null 2>&1; then
   echo "swarm-log: a $2 event needs $need in its JSON data, for example: swarm-log $1 $2 ${3} \"$4\" '{…}'" >&2; exit 2
 fi
+# A review passes only with every check of the task recorded in tasqx (tasqx_set_check, with the evidence): in the valq
+# run QA-01 logged PASS on #1747 and #1748 without one, the guard completed both, and only swarm verify saw it.
+# No tasqx, or a task it does not know, is not refused.
+if [ "$2" = review_pass ] && [ "$3" != - ] && command -v tasqx >/dev/null; then
+  open=$(tasqx show "$3" --json 2>/dev/null | jq -r '[(.checks // [])[] | select(.state == "open") | .position] | map(tostring) | join(", ")' 2>/dev/null || true)
+  [ -z "$open" ] || { echo "swarm-log: #$3 still has open checks in tasqx (check $open): record each check's result with tasqx_set_check and its evidence, then log review_pass" >&2; exit 2; }
+fi
 # One task_complete per task, and one brief per task unless a reassign moves it: the guard and ORC-01 both completed
 # #1629 in the swarmtray run, ten seconds apart, and #1628 was assigned to QA-01 twice. Checked and written under a lock
 # (mkdir is atomic), since the guard and ORC-01 write at the same moment.
