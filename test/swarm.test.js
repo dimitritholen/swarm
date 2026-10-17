@@ -1375,3 +1375,16 @@ test('guard supervision survives event text with escaped newlines and backslashe
   assert.equal(p.tick(), 'release nl nl-ORC-01');
   assert.equal(p.registry(), '');
 });
+
+test('swarm-hooks: a global npm install into a prefix of its own is not the machine, one without a prefix or into /usr is', () => {
+  const root = path.join(tmp(), 'gp');
+  const reason = (command) => (JSON.parse(spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], {
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: root }), encoding: 'utf8',
+    env: Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: root, SWARM_SESSION: 'gp-QA-01' }) }).stdout || '{}').hookSpecificOutput || {}).permissionDecisionReason || '';
+  // The selq run: the tester checked the README install step in its own scratch folder.
+  assert.equal(reason('d=$CLAUDE_JOB_DIR/tmp/pfx; rm -rf $d; npm install -g . --prefix $d >/dev/null 2>&1; $d/bin/selq --version'), '');
+  assert.equal(reason('npm i --global x --prefix=./vendor'), '');
+  for (const c of ['npm install -g typescript', 'npm i -g x --prefix /usr/local', 'pnpm add -g x --prefix ~', 'npm i -g x --prefix "$HOME"', 'npm i -g x --prefix $HOME']) {
+    assert.match(reason(c), /installs software for the whole machine/, c);
+  }
+});

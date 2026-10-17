@@ -46,7 +46,11 @@ consent() { c=$(code_of "$1")
   $0 ~ s"(defaults[[:space:]]+(write|delete)|tccutil|launchctl|networksetup|pmset|scutil|systemsetup)([[:space:]]|$)" { print "changes a system setting"; exit }
   $0 ~ s"killall[[:space:]]+(Dock|Finder|SystemUIServer|ControlCenter)" { print "restarts a part of the desktop"; exit }
   $0 ~ s"(brew[[:space:]]+(install|uninstall|upgrade|reinstall|tap)|cargo[[:space:]]+install|gem[[:space:]]+install|pipx[[:space:]]+install)([[:space:]]|$)" { print "installs software for the whole machine"; exit }
-  $0 ~ s"(npm|pnpm|yarn)[[:space:]].*(-g|--global)([[:space:]]|$)" || $0 ~ s"pip3?[[:space:]]+install[[:space:]].*--user" { print "installs software for the whole machine"; exit }'; }
+  # A global install into a prefix of its own (a scratch folder, the project) leaves the machine alone: in the selq run
+  # the tester checked a README install step with npm install -g . --prefix $CLAUDE_JOB_DIR/tmp/pfx. Under /usr, /opt
+  # or /Library, at the home folder, or with no prefix, it does not.
+  $0 ~ s"(npm|pnpm|yarn)[[:space:]].*(-g|--global)([[:space:]]|$)" && !($0 ~ /--prefix[= ]+[^[:space:]]/ && $0 !~ /--prefix[= ]+(""|["\047]?(\/usr|\/opt|\/Library|~\/?[[:space:]]|~\/?$|\$HOME\/?[[:space:]]|\$HOME\/?$))/) { print "installs software for the whole machine"; exit }
+  $0 ~ s"pip3?[[:space:]]+install[[:space:]].*--user" { print "installs software for the whole machine"; exit }'; }
 case $event in
   PreToolUse)
     case $(printf '%s' "$in" | jq -r '.tool_name // ""') in
