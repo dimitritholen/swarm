@@ -161,13 +161,13 @@ case $event in
         | .[] | select(.type == "user_message" and (.data.id as $i | ($done | index($i) | not) and (($n[$i] // 0) < 2)))
         | "- \(.data.id) (\(.ts[11:16])): \(.data.text)"' "$log" 2>/dev/null)
       if [ -n "$chat" ]; then
-        echo "$chat" | sed -n 's/^- \(msg-[0-9]*\) .*/\1/p' >> "$root/.swarm/chat-wakes"
+        printf '%s\n' "$chat" | sed -n 's/^- \(msg-[0-9]*\) .*/\1/p' >> "$root/.swarm/chat-wakes"
         printf 'The user wrote to you on the dashboard:\n%s\nAnswer each with: swarm chat <msg id> "<your reply>" (a sentence or two), and act on it as their direction.\n' "$chat" >&2
         exit 2
       fi
       if [ -n "$new" ] || { [ -n "$stuck" ] && [ "$stuck" != "$stuck0" ]; }; then
         { echo "The swarm kit woke you: these came in while you were idle."
-          [ -z "$new" ] || echo "$new"
+          [ -z "$new" ] || printf '%s\n' "$new"
           [ -z "$stuck" ] || [ "$stuck" = "$stuck0" ] || printf 'Workers that look stuck (waiting for input, or silent 15 minutes):\n%s\n' "$stuck"
           echo "Act on what is new (you may already have a SendMessage with the same reply), then go on with the plan."; } >&2
         exit 2

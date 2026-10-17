@@ -176,7 +176,7 @@ refusal() {
   max=$(worker_budget)
   if [ "${max:-0}" -gt 0 ] && [ "$(running_workers)" -ge "$max" ]; then refused_mark; echo "at capacity, $max workers already run on this machine (swarm config max-agents): release an idle worker or wait for one to finish; the swarm wakes you when there is room"; return; fi
   st=$(strain)
-  if [ "$(echo "$st" | jq -r .state)" != green ]; then refused_mark; echo "the machine is under strain ($(echo "$st" | jq -r '"\(.state): swapping \(.swap) pages/s, load \(.load) per core"')): wait, or release an idle worker; the swarm wakes you when there is room"; return; fi
+  if [ "$(printf '%s\n' "$st" | jq -r .state)" != green ]; then refused_mark; echo "the machine is under strain ($(printf '%s\n' "$st" | jq -r '"\(.state): swapping \(.swap) pages/s, load \(.load) per core"')): wait, or release an idle worker; the swarm wakes you when there is room"; return; fi
   free=$(mem_free) min=$(min_free)
   if [ "$free" -lt "$min" ]; then echo "low on memory, $free% free (swarm config min-free-mem $min): release an idle worker or wait for one to finish, then hire again"; return; fi
   why=$(over_budget); [ -z "$why" ] || echo "over budget, $why: the user raises it with swarm budget USD"
@@ -262,8 +262,8 @@ guard_tick() {
   pf=$(paused_file); mkdir -p "$(dirname "$pf")"; touch "$pf"; free=$(mem_free)
   swarms=$(agents_json | jq -r '[.[] | select((.name // "") | test("-ORC-01$"))] | sort_by(.startedAt) | .[].name | sub("-ORC-01$"; "")')
   live=$(for s in $swarms; do grep -qsx "$s" "$pf" "$(held_file)" || echo "$s"; done)
-  if [ "$free" -lt "$(pause_free)" ] && [ "$(echo "$live" | grep -c .)" -ge 2 ]; then
-    s=$(echo "$live" | tail -1); signal_swarm STOP "$s"; echo "$s" >> "$pf"
+  if [ "$free" -lt "$(pause_free)" ] && [ "$(printf '%s\n' "$live" | grep -c .)" -ge 2 ]; then
+    s=$(printf '%s\n' "$live" | tail -1); signal_swarm STOP "$s"; echo "$s" >> "$pf"
     guard_log "$s" pause "Paused: memory at $free% free, under pause-free-mem $(pause_free); resumes at $(min_free)%"; echo "pause $s"
   elif [ "$free" -ge "$(min_free)" ] && [ -s "$pf" ]; then
     s=$(tail -1 "$pf"); signal_swarm CONT "$s"; sed '$d' "$pf" > "$pf.tmp" && mv "$pf.tmp" "$pf"
@@ -273,15 +273,15 @@ guard_tick() {
 # running. The set is taken before the stop, because the stop reparents the children to launchd, where only the
 # environment marker still finds them. Paused processes are continued first: a stopped process cannot act on TERM.
 end_session() {
-  pid=$(echo "$1" | jq -r '.pid // empty') sid=$(echo "$1" | jq -r '.sessionId // empty')
+  pid=$(printf '%s\n' "$1" | jq -r '.pid // empty') sid=$(printf '%s\n' "$1" | jq -r '.sessionId // empty')
   procs=$(session_procs "$pid" "$sid")
   for q in $procs; do kill -CONT "$q" 2>/dev/null || true; done
-  [ -z "$2" ] || claude stop "$(echo "$1" | jq -r .id)" >/dev/null 2>&1 || true
+  [ -z "$2" ] || claude stop "$(printf '%s\n' "$1" | jq -r .id)" >/dev/null 2>&1 || true
   # TERM first, so a dev server or build can clean up; KILL what is still there after 5 s.
   for q in $procs; do kill -TERM "$q" 2>/dev/null || true; done
   i=0 left=''; while [ $i -lt 10 ]; do left=$(for q in $procs; do ! kill -0 "$q" 2>/dev/null || echo "$q"; done); [ -n "$left" ] || break; sleep 0.5; i=$((i + 1)); done
   for q in $left; do kill -KILL "$q" 2>/dev/null || true; done
-  echo "$procs" | grep -c . || true; }
+  printf '%s\n' "$procs" | grep -c . || true; }
 # Supervision. ORC-01 is a background session that ends ~2 minutes after its last reply, and only a worker with a
 # reply wakes it. The guard covers the rest: every open project is in the registry (prefix<TAB>folder, written by
 # start), and each tick it wakes an ended ORC-01 when the log holds something it has not seen (a reply, a verdict,
@@ -357,7 +357,7 @@ run_state() {
 # process it runs (a build, a test suite, a release bundle) uses CPU. A worker in a long build writes nothing to the log
 # or its transcript; in the swarmtray run TST-01 was reported silent all through a release build.
 with_activity() {
-  echo "$1" | jq -c --arg p "$2-" '.[] | select((.name // "") | startswith($p)) | [.pid // "", .sessionId // ""] | @tsv' -r | while IFS=$(printf '\t') read -r pid sid; do
+  printf '%s\n' "$1" | jq -c --arg p "$2-" '.[] | select((.name // "") | startswith($p)) | [.pid // "", .sessionId // ""] | @tsv' -r | while IFS=$(printf '\t') read -r pid sid; do
     a=0; for f in "$(transcripts)"/*/"$sid".jsonl; do [ ! -f "$f" ] || a=$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f"); done
     kids=$(session_procs "$pid" "$sid" | grep -vx "$pid" | tr '\n' ',' | sed 's/,$//')
     # ponytail: a CPU share over 1% is "working"; an idle MCP server or a shell waiting on input sits at 0.
@@ -387,7 +387,7 @@ merge_gate() {
 supervise_tick() {
   rf=$(projects_file); [ -s "$rf" ] || return 0
   sd=$(dirname "$gcfg")/supervise; mkdir -p "$sd"; now=$(date +%s); hb=$(cfg_file_get heartbeat-min "$gcfg" || echo 20)
-  agents=$(agents_json); live=$(echo "$agents" | jq -r '.[].name // empty'); done_list=''
+  agents=$(agents_json); live=$(printf '%s\n' "$agents" | jq -r '.[].name // empty'); done_list=''
   while IFS=$(printf '\t') read -r p dir; do
     log=$dir/.swarm/events.jsonl
     # A project is done when its folder is gone or its log says so (close, stop). A log that does not exist yet is a
@@ -397,36 +397,36 @@ supervise_tick() {
     r=$(run_state "$p-ORC-01" "$log" "$(with_activity "$agents" "$p")"); st=$sd/$p.json; [ -s "$st" ] || echo '{}' > "$st"
     # Closed: release whoever still runs (ORC-01 once its turn is over, so its report to you is not cut off), then
     # leave the registry. A run that closed with workers still hired left sessions behind for good.
-    if [ "$(echo "$r" | jq .ended)" = true ]; then
+    if [ "$(printf '%s\n' "$r" | jq .ended)" = true ]; then
       # orc_busy, not left: end_session sets left (POSIX sh functions share globals).
       orc_busy=0
       while IFS= read -r row; do
         [ -n "$row" ] || continue
-        if [ "$(echo "$row" | jq -r .name)" = "$p-ORC-01" ] && [ "$(echo "$row" | jq -r '.status // ""')" != idle ]; then orc_busy=1; continue; fi
-        end_session "$row" 1 >/dev/null 2>&1 || true; echo "release $p $(echo "$row" | jq -r .name)"
+        if [ "$(printf '%s\n' "$row" | jq -r .name)" = "$p-ORC-01" ] && [ "$(printf '%s\n' "$row" | jq -r '.status // ""')" != idle ]; then orc_busy=1; continue; fi
+        end_session "$row" 1 >/dev/null 2>&1 || true; echo "release $p $(printf '%s\n' "$row" | jq -r .name)"
       done <<ROWS
-$(echo "$agents" | jq -c --arg p "$p-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$")))')
+$(printf '%s\n' "$agents" | jq -c --arg p "$p-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$")))')
 ROWS
       [ "$orc_busy" = 1 ] || { done_list="$done_list $p"; rm -f "$st"; }; continue
     fi
     # Every escalation, and every session that waits on a person (a dialog, logged by plugins/swarm-hooks), once, as a
     # notification.
-    for id in $(echo "$r" | jq -r --slurpfile s "$st" '(.open + .waiting)[].id | select(. as $i | ($s[0].seen // []) | index($i) | not)'); do
-      notify "Swarm $p needs you" "$(echo "$r" | jq -r --arg i "$id" '(.open + .waiting)[] | select(.id == $i) | .q')"
+    for id in $(printf '%s\n' "$r" | jq -r --slurpfile s "$st" '(.open + .waiting)[].id | select(. as $i | ($s[0].seen // []) | index($i) | not)'); do
+      notify "Swarm $p needs you" "$(printf '%s\n' "$r" | jq -r --arg i "$id" '(.open + .waiting)[] | select(.id == $i) | .q')"
       jq -c --arg i "$id" '.seen = ((.seen // []) + [$i])' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
     done
     # The budget, every 2 minutes: a notification at 80%, and at 100% the whole swarm is paused the way `swarm pause`
     # pauses it, so only you resume it, after raising the budget (resume refuses while it is spent).
     # Checked only for a project with a budget: the cost reads every transcript of the project.
-    if [ -n "$(cd "$dir" && SWARM_PREFIX=$p cfg_get budget)" ] && [ $((now - $(jq -r '.costAt // 0' "$st"))) -ge 120 ] && c=$(cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" cost --json 2>/dev/null) && [ "$(echo "$c" | jq .budget)" != null ]; then
-      usd=$(echo "$c" | jq .usd) bud=$(echo "$c" | jq .budget)
-      if [ "$(echo "$c" | jq '.usd >= .budget')" = true ]; then
+    if [ -n "$(cd "$dir" && SWARM_PREFIX=$p cfg_get budget)" ] && [ $((now - $(jq -r '.costAt // 0' "$st"))) -ge 120 ] && c=$(cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" cost --json 2>/dev/null) && [ "$(printf '%s\n' "$c" | jq .budget)" != null ]; then
+      usd=$(printf '%s\n' "$c" | jq .usd) bud=$(printf '%s\n' "$c" | jq .budget)
+      if [ "$(printf '%s\n' "$c" | jq '.usd >= .budget')" = true ]; then
         if ! grep -qsx "$p" "$(held_file)"; then
           signal_swarm STOP "$p"; list_rm "$(paused_file)" "$p"; echo "$p" >> "$(held_file)"
           SWARM_LOG=$log "$kit/bin/swarm-log" swarm pause - "Paused: budget reached, \$$usd of \$$bud spent. Raise it with swarm budget USD, then resume" "{\"usd\":$usd,\"budget\":$bud}" || true
           notify "Swarm $p paused: budget reached" "\$$usd of \$$bud spent. Raise it with: swarm budget USD, then resume."; echo "budget $p"
         fi
-      elif [ "$(echo "$c" | jq '.usd >= .budget * 0.8')" = true ] && [ "$(jq -r '.warned // 0' "$st")" != "$bud" ]; then
+      elif [ "$(printf '%s\n' "$c" | jq '.usd >= .budget * 0.8')" = true ] && [ "$(jq -r '.warned // 0' "$st")" != "$bud" ]; then
         notify "Swarm $p: 80% of its budget" "\$$usd of \$$bud spent."
         jq -c --argjson b "$bud" '.warned = $b' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
       fi
@@ -442,21 +442,21 @@ ROWS
     fi
     # The workers that look stuck, for ORC-01's inbox watcher (plugins/swarm-hooks): written only when it changes.
     # Throttled at orange or red, frozen workers are silent by design: none is reported then.
-    sl=$(echo "$r" | jq -r '.stuck[]'); [ "$(jq -r '.level // 0' "$(throttle_file)" 2>/dev/null || echo 0)" -lt 2 ] || sl=''
+    sl=$(printf '%s\n' "$r" | jq -r '.stuck[]'); [ "$(jq -r '.level // 0' "$(throttle_file)" 2>/dev/null || echo 0)" -lt 2 ] || sl=''
     [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || { printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"; }
-    for t in $(echo "$r" | jq -c '.ready[]'); do
-      id=$(echo "$t" | jq -r .task)
+    for t in $(printf '%s\n' "$r" | jq -c '.ready[]'); do
+      id=$(printf '%s\n' "$t" | jq -r .task)
       # Only the reviewed change: otherwise log why, once per merged commit, and leave the task to ORC-01.
-      gate=$(merge_gate "$dir" "$(echo "$t" | jq -r .reviewed)" "$(echo "$t" | jq -r '.commit // ""')" "$(echo "$t" | jq -r .tested)")
+      gate=$(merge_gate "$dir" "$(printf '%s\n' "$t" | jq -r .reviewed)" "$(printf '%s\n' "$t" | jq -r '.commit // ""')" "$(printf '%s\n' "$t" | jq -r .tested)")
       if [ -n "$gate" ]; then
-        k="$id@$(echo "$t" | jq -r '.commit // ""')"
+        k="$id@$(printf '%s\n' "$t" | jq -r '.commit // ""')"
         jq -e --arg k "$k" '(.gated // []) | index($k)' "$st" >/dev/null || {
-          SWARM_LOG=$log "$kit/bin/swarm-log" swarm gate "$id" "Not completed by the guard: $gate. ORC-01 decides" "$(echo "$t" | jq -c --arg w "$gate" '{why: $w, reviewed, commit, tested}')" || true
+          SWARM_LOG=$log "$kit/bin/swarm-log" swarm gate "$id" "Not completed by the guard: $gate. ORC-01 decides" "$(printf '%s\n' "$t" | jq -c --arg w "$gate" '{why: $w, reviewed, commit, tested}')" || true
           jq -c --arg k "$k" '.gated = ((.gated // []) + [$k])' "$st" > "$st.tmp" && mv "$st.tmp" "$st"; echo "gate $p #$id"; }
         continue
       fi
       tasqx done "$id" >/dev/null 2>&1 || continue
-      SWARM_LOG=$log "$kit/bin/swarm-log" swarm task_complete "$id" "Completed by the guard: reviewed, tested and merged" "$(echo "$t" | jq -c '{reviewer, tester, commit}')" || true
+      SWARM_LOG=$log "$kit/bin/swarm-log" swarm task_complete "$id" "Completed by the guard: reviewed, tested and merged" "$(printf '%s\n' "$t" | jq -c '{reviewer, tester, commit}')" || true
       echo "complete $p #$id"
     done
     # An idle ORC-01 that is running can still be out of reach, or too big. Without a live inbox watcher it hears a
@@ -464,48 +464,48 @@ ROWS
     # resumes it with them. That is the 2h25m a review lay unseen in the swarmtray run. Deaf for 40 s, so a watcher that is
     # just starting is not mistaken for none. And over orc-context-k it is stopped even with nothing new, because
     # the next wake then starts it fresh from tasqx and the log (swarm wake).
-    orow=$(echo "$agents" | jq -c --arg n "$p-ORC-01" '[.[] | select(.name == $n)] | last // empty') fresh=''
+    orow=$(printf '%s\n' "$agents" | jq -c --arg n "$p-ORC-01" '[.[] | select(.name == $n)] | last // empty') fresh=''
     # Deaf counts from when it went idle without a watcher: a mark left from an earlier idle spell stopped a busy
     # ORC-01 the moment it went idle again, in the rowq run.
-    [ -z "$orow" ] || [ "$(echo "$orow" | jq -r '.status // ""')" = idle ] || { jq -c 'del(.deaf)' "$st" > "$st.tmp" && mv "$st.tmp" "$st"; }
+    [ -z "$orow" ] || [ "$(printf '%s\n' "$orow" | jq -r '.status // ""')" = idle ] || { jq -c 'del(.deaf)' "$st" > "$st.tmp" && mv "$st.tmp" "$st"; }
     closes=$(jq -r '.closes // 0' "$st") close_at=$(jq -r '.closeAt // 0' "$st")
-    if [ -n "$orow" ] && [ "$(echo "$orow" | jq -r '.status // ""')" = idle ] && ! grep -qsx "$p" "$(held_file)" "$(paused_file)"; then
-      ctx=$(ctx_of "$(echo "$orow" | jq -r '.sessionId // empty')") why=''
+    if [ -n "$orow" ] && [ "$(printf '%s\n' "$orow" | jq -r '.status // ""')" = idle ] && ! grep -qsx "$p" "$(held_file)" "$(paused_file)"; then
+      ctx=$(ctx_of "$(printf '%s\n' "$orow" | jq -r '.sessionId // empty')") why=''
       if [ "${ctx:-0}" -ge "$(orc_ctx_max)" ]; then why="its context is $((ctx / 1000))k tokens: the next wake starts it fresh"; fresh=1
       # At most three times, 5 minutes apart: unlimited, it stopped and restarted ORC-01 every 45 seconds.
-      elif [ "$(echo "$r" | jq .closable)" = true ] && [ $((now - $(echo "$r" | jq .closableAt))) -ge 300 ] && [ "$closes" -lt 3 ] && [ $((now - close_at)) -ge 300 ]; then why='every task is complete and accepted, and it has not closed: the next wake asks it to close'
-      elif kill -0 "$(cat "$dir/.swarm/orc-watch" 2>/dev/null || echo x)" 2>/dev/null || [ "$(echo "$r" | jq '(.unseen | length) + (.stuck | length)')" -eq 0 ]; then
+      elif [ "$(printf '%s\n' "$r" | jq .closable)" = true ] && [ $((now - $(printf '%s\n' "$r" | jq .closableAt))) -ge 300 ] && [ "$closes" -lt 3 ] && [ $((now - close_at)) -ge 300 ]; then why='every task is complete and accepted, and it has not closed: the next wake asks it to close'
+      elif kill -0 "$(cat "$dir/.swarm/orc-watch" 2>/dev/null || echo x)" 2>/dev/null || [ "$(printf '%s\n' "$r" | jq '(.unseen | length) + (.stuck | length)')" -eq 0 ]; then
         jq -c 'del(.deaf)' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
       elif [ "$(jq -r '.deaf // 0' "$st")" = 0 ]; then jq -c --argjson t "$now" '.deaf = $t' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
       elif [ $((now - $(jq -r .deaf "$st"))) -ge 40 ]; then why='idle with no inbox watcher, and news in the log'; fi
       if [ -n "$why" ]; then
-        claude stop "$(echo "$orow" | jq -r .id)" >/dev/null 2>&1 || true
+        claude stop "$(printf '%s\n' "$orow" | jq -r .id)" >/dev/null 2>&1 || true
         for _ in 1 2 3 4 5; do [ -n "${SWARM_AGENTS:-}" ] || agents_cache=; agents_json | jq -e --arg n "$p-ORC-01" '.[] | select(.name == $n)' >/dev/null || break; sleep 1; done
-        live=$(echo "$live" | grep -vx "$p-ORC-01" || true)
+        live=$(printf '%s\n' "$live" | grep -vx "$p-ORC-01" || true)
         jq -c 'del(.deaf) | .wake = 0' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
         SWARM_LOG=$log "$kit/bin/swarm-log" swarm orc_stop - "Stopped the idle ORC-01: $why" "{\"context\":${ctx:-0}}" || true
         echo "orc_stop $p"
       fi
     fi
-    echo "$live" | grep -qx "$p-ORC-01" && continue
+    printf '%s\n' "$live" | grep -qx "$p-ORC-01" && continue
     grep -qsx "$p" "$(held_file)" "$(paused_file)" && continue
     w=$(jq -r '.wake // 0' "$st") tries=$(jq -r '.tries // 0' "$st") beats=$(jq -r '.beats // 0' "$st")
-    [ "$(echo "$r" | jq .orcLast)" -le "$w" ] || tries=0          # ORC-01 has logged since the last wake: it answers
-    [ "$(echo "$r" | jq .last)" -le "$w" ] || beats=0              # someone has logged: not idle
+    [ "$(printf '%s\n' "$r" | jq .orcLast)" -le "$w" ] || tries=0          # ORC-01 has logged since the last wake: it answers
+    [ "$(printf '%s\n' "$r" | jq .last)" -le "$w" ] || beats=0              # someone has logged: not idle
     why=''
     # Unseen replies wake it 2 minutes apart (a woken ORC-01 runs about that long), stuck workers 15 minutes apart, and a
     # finished project, every task complete and accepted, at most three times, 5 minutes apart, on a count of its own
     # (ORC-01 logging resets tries). One stopped for its size starts fresh at once when work is open, rather than
     # waiting for news or a heartbeat.
-    if [ "$(echo "$r" | jq .closable)" = true ] && [ $((now - close_at)) -ge 300 ] && [ "$closes" -lt 3 ]; then why=close closes=$((closes + 1)) close_at=$now
-    elif [ "$fresh" = 1 ] && [ "$(echo "$r" | jq '.open_tasks | length')" -gt 0 ]; then why=fresh
-    elif { [ "$(echo "$r" | jq '.unseen | length')" -gt 0 ] && [ $((now - w)) -ge 120 ]; } || { [ "$(echo "$r" | jq '.stuck | length')" -gt 0 ] && [ $((now - w)) -ge 900 ]; }; then
+    if [ "$(printf '%s\n' "$r" | jq .closable)" = true ] && [ $((now - close_at)) -ge 300 ] && [ "$closes" -lt 3 ]; then why=close closes=$((closes + 1)) close_at=$now
+    elif [ "$fresh" = 1 ] && [ "$(printf '%s\n' "$r" | jq '.open_tasks | length')" -gt 0 ]; then why=fresh
+    elif { [ "$(printf '%s\n' "$r" | jq '.unseen | length')" -gt 0 ] && [ $((now - w)) -ge 120 ]; } || { [ "$(printf '%s\n' "$r" | jq '.stuck | length')" -gt 0 ] && [ $((now - w)) -ge 900 ]; }; then
       if [ "$tries" -ge 3 ]; then
         [ "$tries" -gt 3 ] || notify "Swarm $p: ORC-01 does not respond" "Woken 3 times, nothing logged. Open it: claude attach $p-ORC-01"
         tries=4
-      elif [ "$(echo "$r" | jq '.unseen | length')" -gt 0 ] && [ $((now - w)) -ge 120 ]; then why=unseen tries=$((tries + 1))
+      elif [ "$(printf '%s\n' "$r" | jq '.unseen | length')" -gt 0 ] && [ $((now - w)) -ge 120 ]; then why=unseen tries=$((tries + 1))
       else why=stuck tries=$((tries + 1)); fi
-    elif [ "$(echo "$r" | jq '.open | length')" -eq 0 ] && [ $((now - $(echo "$r" | jq .last))) -ge $((hb * 60)) ] && [ $((now - w)) -ge $((hb * 60)) ]; then
+    elif [ "$(printf '%s\n' "$r" | jq '.open | length')" -eq 0 ] && [ $((now - $(printf '%s\n' "$r" | jq .last))) -ge $((hb * 60)) ] && [ $((now - w)) -ge $((hb * 60)) ]; then
       if [ "$beats" -ge 3 ]; then
         [ "$beats" -gt 3 ] || notify "Swarm $p is idle" "Quiet for an hour after 3 heartbeats. The guard stops waking it; swarm stop ends it."
         beats=4
@@ -513,17 +513,17 @@ ROWS
     fi
     if [ -n "$why" ]; then
       if [ $why = unseen ]; then msg="The swarm guard woke you: your session had ended, and these came in after your last turn:
-$(echo "$r" | jq -r '.unseen[-12:][] | "- " + .')
-Act on them, then go on with the plan.$(echo "$r" | jq -r 'if any(.unseen[]; test(" user_message msg-")) then "\nAnswer each user_message in the chat: swarm chat msg-<n> \"<reply>\"" else "" end')$(echo "$r" | jq -r 'if (.stuck | length) > 0 then "\nThese workers look stuck:\n" + (.stuck | map("- " + .) | join("\n")) else "" end')"
+$(printf '%s\n' "$r" | jq -r '.unseen[-12:][] | "- " + .')
+Act on them, then go on with the plan.$(printf '%s\n' "$r" | jq -r 'if any(.unseen[]; test(" user_message msg-")) then "\nAnswer each user_message in the chat: swarm chat msg-<n> \"<reply>\"" else "" end')$(printf '%s\n' "$r" | jq -r 'if (.stuck | length) > 0 then "\nThese workers look stuck:\n" + (.stuck | map("- " + .) | join("\n")) else "" end')"
       elif [ $why = fresh ]; then msg="The swarm guard restarted you fresh: the ORC-01 before you had grown too large. Go on with the plan from tasqx and the log."
       elif [ $why = close ]; then msg="The swarm guard woke you: every task is complete and the last acceptance is ACCEPT, so the project is done. Close it now (<method> step 7): the delivery summary in tasqx, swarm release for every worker still hired, then log project_close with its data."
       elif [ $why = stuck ]; then msg="The swarm guard woke you: these workers look stuck:
-$(echo "$r" | jq -r '.stuck[] | "- " + .')
+$(printf '%s\n' "$r" | jq -r '.stuck[] | "- " + .')
 A worker that waits for input needs a person: treat its task as BLOCKED and reassign or escalate. A silent one: check its task in tasqx and the log, then nudge, wake or reassign it, and go on with the plan."
       else msg="The swarm guard woke you: nothing was logged for $hb minutes and no escalation is open. Check ListAgents, tasqx and the tail of .swarm/events.jsonl for stalled workers, nudge or reassign them, and go on with the plan."; fi
       # A refused wake (ORC-01 still runs under another name) starts nothing and logs nothing: no wake happened.
       (cd "$dir" && SWARM_PREFIX=$p "$kit/bin/swarm" wake ORC-01 "$msg") </dev/null >/dev/null 2>&1 &&
-      SWARM_LOG=$log "$kit/bin/swarm-log" swarm wake - "Woke ORC-01: $(case $why in (unseen) echo 'replies came in after its last turn' ;; (close) echo 'every task is complete and accepted: close the project' ;; (fresh) echo 'fresh start after a stop for its size' ;; (stuck) echo "workers look stuck: $(echo "$r" | jq -r '.stuck | join(", ")')" ;; (*) echo "heartbeat after $hb quiet minutes" ;; esac)" "{\"reason\":\"$why\"}" || true
+      SWARM_LOG=$log "$kit/bin/swarm-log" swarm wake - "Woke ORC-01: $(case $why in (unseen) echo 'replies came in after its last turn' ;; (close) echo 'every task is complete and accepted: close the project' ;; (fresh) echo 'fresh start after a stop for its size' ;; (stuck) echo "workers look stuck: $(printf '%s\n' "$r" | jq -r '.stuck | join(", ")')" ;; (*) echo "heartbeat after $hb quiet minutes" ;; esac)" "{\"reason\":\"$why\"}" || true
       echo "wake $p $why"; w=$now
     fi
     jq -c --argjson w "$w" --argjson t "$tries" --argjson b "$beats" --argjson c "$closes" --argjson ca "$close_at" '.wake = $w | .tries = $t | .beats = $b | .closes = $c | .closeAt = $ca' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
@@ -553,9 +553,9 @@ throttle_step() {
   tf=$(throttle_file); [ -s "$tf" ] || echo '{"level":0,"changed":0,"actions":[]}' > "$tf"
   t=$(cat "$tf"); now=$(date +%s); rank() { case $1 in (red) echo 3 ;; (orange) echo 2 ;; (yellow) echo 1 ;; (*) echo 0 ;; esac; }
   short=$(strain 15) long=$(strain 60)
-  up=$(rank "$(echo "$short" | jq -r .state)") calm=$(rank "$(echo "$long" | jq -r .state)")
-  lvl=$(echo "$t" | jq .level) ago=$(( now - $(echo "$t" | jq .changed) )) n=$(echo "$t" | jq '.actions | length')
-  why=$(echo "$short" | jq -r 'if .known then "swapping \(.swap) pages/s, load \(.load) per core" else "" end')
+  up=$(rank "$(printf '%s\n' "$short" | jq -r .state)") calm=$(rank "$(printf '%s\n' "$long" | jq -r .state)")
+  lvl=$(printf '%s\n' "$t" | jq .level) ago=$(( now - $(printf '%s\n' "$t" | jq .changed) )) n=$(printf '%s\n' "$t" | jq '.actions | length')
+  why=$(printf '%s\n' "$short" | jq -r 'if .known then "swapping \(.swap) pages/s, load \(.load) per core" else "" end')
   if { [ "$up" -gt "$lvl" ] && [ "$ago" -ge 15 ]; } || { [ "$up" -ge 1 ] && [ "$up" -eq "$lvl" ] && [ "$ago" -ge 30 ]; }; then
     step=$(( up > lvl ? lvl + 1 : lvl )); act=''
     case $step in
@@ -578,17 +578,17 @@ throttle_step() {
         fi ;;
       2) # freeze the heaviest build or browser run that is not frozen yet, if it holds enough memory to matter: a 28 MB
          # run frozen live relieved nothing and only stopped the swarm; without one, red pauses a whole worker instead
-        frozen=$(echo "$t" | jq -r '.actions[] | select(.kind == "freeze") | .slot') fmin=${SWARM_FREEZE_MIN_MB:-150}
-        g=$(slot_groups | while IFS=$(printf '\t') read -r sl mb pids; do echo "$frozen" | grep -qx "$sl" || [ "$mb" -lt "$fmin" ] || printf '%s\t%s\t%s\n' "$sl" "$mb" "$pids"; done | sort -t"$(printf '\t')" -k2 -rn | head -1)
-        if [ -n "$g" ]; then sl=$(echo "$g" | cut -f1) mb=$(echo "$g" | cut -f2) pids=$(echo "$g" | cut -f3)
+        frozen=$(printf '%s\n' "$t" | jq -r '.actions[] | select(.kind == "freeze") | .slot') fmin=${SWARM_FREEZE_MIN_MB:-150}
+        g=$(slot_groups | while IFS=$(printf '\t') read -r sl mb pids; do printf '%s\n' "$frozen" | grep -qx "$sl" || [ "$mb" -lt "$fmin" ] || printf '%s\t%s\t%s\n' "$sl" "$mb" "$pids"; done | sort -t"$(printf '\t')" -k2 -rn | head -1)
+        if [ -n "$g" ]; then sl=$(printf '%s\n' "$g" | cut -f1) mb=$(printf '%s\n' "$g" | cut -f2) pids=$(printf '%s\n' "$g" | cut -f3)
           for q in $pids; do for r in $(proc_tree "$q"); do kill -STOP "$r" 2>/dev/null || true; done; done
           act=$(jq -cn --arg sl "$sl" --arg p "$pids" '{kind: "freeze", slot: $sl, pids: ($p | split(" ") | map(select(. != "") | tonumber)), level: 2}')
           cut -f1 "$(projects_file)" 2>/dev/null | while read -r p; do throttle_log "$p" freeze "Froze the build or browser run in slot $sl ($mb MB) to keep the machine responsive ($why); it resumes when the machine calms" "$(jq -cn --arg sl "$sl" --arg w "$why" '{action: "freeze", slot: $sl, level: "orange", why: $w}')"; done
         fi ;;
       3) # pause the newest worker, never ORC-01
-        paused=$(echo "$t" | jq -r '.actions[] | select(.kind == "pause") | .session')
+        paused=$(printf '%s\n' "$t" | jq -r '.actions[] | select(.kind == "pause") | .session')
         pick=$(agents_json | jq -r '[.[] | select((.name // "") | test("-[A-Z][A-Z0-9]*-[0-9]+$") and (test("-ORC-[0-9]+$") | not))] | sort_by(.startedAt) | reverse | .[] | "\(.name) \(.pid // "") \(.sessionId // "")"' |
-          while read -r nm pid sid; do echo "$paused" | grep -qx "$nm" || { echo "$nm $pid $sid"; break; }; done)
+          while read -r nm pid sid; do printf '%s\n' "$paused" | grep -qx "$nm" || { echo "$nm $pid $sid"; break; }; done)
         if [ -n "$pick" ]; then set -- $pick; pids=$(session_procs "$2" "$3" | tr '\n' ' ')
           for q in $pids; do kill -STOP "$q" 2>/dev/null || true; done
           act=$(jq -cn --arg s "$1" --arg p "$pids" '{kind: "pause", session: $s, pids: ($p | split(" ") | map(select(. != "") | tonumber)), level: 3}')
@@ -596,16 +596,16 @@ throttle_step() {
           notify "Swarm paused $1" "The machine is under heavy strain ($why). It resumes when the machine calms."
         fi ;;
     esac
-    echo "$t" | jq -c --argjson s "$step" --argjson now "$now" --argjson a "${act:-null}" '.level = $s | .changed = $now | if $a then .actions += [$a] else . end' > "$tf"
-    echo "throttle $step${act:+ $(echo "$act" | jq -r '.kind + " " + (.session // .slot)')}"
+    printf '%s\n' "$t" | jq -c --argjson s "$step" --argjson now "$now" --argjson a "${act:-null}" '.level = $s | .changed = $now | if $a then .actions += [$a] else . end' > "$tf"
+    echo "throttle $step${act:+ $(printf '%s\n' "$act" | jq -r '.kind + " " + (.session // .slot)')}"
   elif [ "$calm" -lt "$lvl" ] && [ "$ago" -ge 30 ]; then
-    a=$(echo "$t" | jq -c '.actions[-1] // empty')
-    if [ -n "$a" ]; then for q in $(echo "$a" | jq -r '.pids[]?'); do for r in $(proc_tree "$q"); do kill -CONT "$r" 2>/dev/null || true; done; done; fi
-    echo "$t" | jq -c --argjson now "$now" '.actions |= .[:-1] | .level = ([.actions[].level, 0] | max) | .changed = $now' > "$tf"
-    k=$(echo "$a" | jq -r '.kind // empty')
+    a=$(printf '%s\n' "$t" | jq -c '.actions[-1] // empty')
+    if [ -n "$a" ]; then for q in $(printf '%s\n' "$a" | jq -r '.pids[]?'); do for r in $(proc_tree "$q"); do kill -CONT "$r" 2>/dev/null || true; done; done; fi
+    printf '%s\n' "$t" | jq -c --argjson now "$now" '.actions |= .[:-1] | .level = ([.actions[].level, 0] | max) | .changed = $now' > "$tf"
+    k=$(printf '%s\n' "$a" | jq -r '.kind // empty')
     if [ "$k" = freeze ] || [ "$k" = pause ]; then
-      cut -f1 "$(projects_file)" 2>/dev/null | while read -r p; do case $k in (freeze) ;; (*) [ "${p}" = "$(echo "$a" | jq -r '.session' | sed 's/-[A-Z][A-Z0-9]*-[0-9]*$//')" ] || continue ;; esac
-        throttle_log "$p" resume "Resumed $(echo "$a" | jq -r '.session // ("the run in slot " + .slot)'): the machine has calmed" "$(echo "$a" | jq -c '{action: "resume", of: .kind, session, slot}')"; done
+      cut -f1 "$(projects_file)" 2>/dev/null | while read -r p; do case $k in (freeze) ;; (*) [ "${p}" = "$(printf '%s\n' "$a" | jq -r '.session' | sed 's/-[A-Z][A-Z0-9]*-[0-9]*$//')" ] || continue ;; esac
+        throttle_log "$p" resume "Resumed $(printf '%s\n' "$a" | jq -r '.session // ("the run in slot " + .slot)'): the machine has calmed" "$(printf '%s\n' "$a" | jq -c '{action: "resume", of: .kind, session, slot}')"; done
     fi
     echo "calm $(jq .level "$tf")"
   fi; }
@@ -816,9 +816,9 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                    on|off) op=$1; shift; new=" $cur "
                            for r in "$@"; do
                              [ "$r" = --global ] && continue
-                             r=$(echo "$r" | tr '[:lower:]' '[:upper:]')
+                             r=$(printf '%s\n' "$r" | tr '[:lower:]' '[:upper:]')
                              case "$known" in (*" $r "*) ;; (*) echo "swarm: no role $r in the roster" >&2; exit 1 ;; esac
-                             new=$(echo "$new" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
+                             new=$(printf '%s\n' "$new" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
                              if [ $op = off ]; then
                                case " $core_roles " in (*" $r "*) echo "swarm: $r is a core role (plan, review or test) and stays on" >&2; exit 1 ;; esac
                                new="$new $r"
@@ -844,12 +844,12 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                      (*) case " $core_roles " in (*" $c "*) n="$n · core" ;; esac; box_row "$c" "$n" "$c_ink" "$c_ok" ● ;;
                    esac
                  done
-                 box_status "$c_ok" "$(echo "$off" | wc -w | tr -d ' ') off" 'swarm roles on|off ROLE · preset small|all · --global' ;;
+                 box_status "$c_ok" "$(printf '%s\n' "$off" | wc -w | tr -d ' ') off" 'swarm roles on|off ROLE · preset small|all · --global' ;;
   plugins)       # swarm plugins [ROLE] | plugins add|rm ROLE|shared ENTRY: the per-role tools from plugins/manifest.
                  shift
                  case "${1:-}" in
                    add|rm) [ $# -ge 3 ] || { echo "usage: swarm plugins add|rm ROLE|shared ENTRY" >&2; exit 1; }
-                           op=$1 r=$(echo "$2" | tr '[:lower:]' '[:upper:]') e=$3; [ "$r" = SHARED ] && r=_shared
+                           op=$1 r=$(printf '%s\n' "$2" | tr '[:lower:]' '[:upper:]') e=$3; [ "$r" = SHARED ] && r=_shared
                            if [ $op = add ]; then case $e in
                              computer-use|playwright) ;;
                              *@*) jq -e --arg p "$e" '.plugins[$p]' ~/.claude/plugins/installed_plugins.json >/dev/null 2>&1 || echo "swarm: $e is not installed yet, run: swarm install" >&2 ;;
@@ -864,7 +864,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  # Wide rows: a builder's line holds half a dozen plugins. Marketplace ids show without their @market.
                  box_w=92; box_head "plugins · project $prefix"
                  l=$(manifest_entries _shared-01 | sed 's/@.*//' | tr '\n' ' ' | sed 's/ *$//'); box_row shared "${l:-–}"
-                 for r in $(if [ -n "${1:-}" ] && [ "$1" != _shared ]; then echo "$1" | tr '[:lower:]' '[:upper:]'; else roster_roles | cut -d'|' -f1; fi); do
+                 for r in $(if [ -n "${1:-}" ] && [ "$1" != _shared ]; then printf '%s\n' "$1" | tr '[:lower:]' '[:upper:]'; else roster_roles | cut -d'|' -f1; fi); do
                    l=$( { manifest_entries "$r-01"; echo; manifest_entries _shared-01; } | awk 'NF { if (!b) a[++n] = $0; else s[$0] = 1; next } { b = 1 } END { for (i = 1; i <= n; i++) if (!(a[i] in s)) print a[i] }' | sed 's/@.*//' | tr '\n' ' ' | sed 's/ *$//')
                    if role_off "$r"; then box_row "$r" "${l:-–} · off" "$c_faint"; else box_row "$r" "${l:-–}"; fi
                  done
@@ -897,7 +897,7 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  box_row sandbox "$([ "$(cfg_get sandbox)" = 1 ] && echo "on: Bash runs in Claude Code's sandbox" || echo off)"
                  box_row paused "$(cat "$(paused_file)" "$(held_file)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' | grep . || echo none)"
                  box_row watching "$(cut -f1 "$(projects_file)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//' | grep . || echo none) · heartbeat $(cfg_file_get heartbeat-min "$gcfg" || echo 20) min"
-                 box_row machine "$(echo "$gcfg" | sed "s|^$HOME|~|")"
+                 box_row machine "$(printf '%s\n' "$gcfg" | sed "s|^$HOME|~|")"
                  box_row project "$pcfg"
                  box_status "$c_ok" ok 'swarm config max-agents|min-free-mem|pause-free-mem|playwright-slots N' ;;
   heavy)         # swarm heavy <command...>: a build or test suite in one of the machine's heavy slots, waiting for a free one,
@@ -982,11 +982,11 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                    exec claude --bg $(worker_flags ORC-01) -n "$name" --append-system-prompt "$(cat "$kit/prompts/ORC-01.md")
 <session_prefix>$prefix</session_prefix>" "You are a fresh ORC-01 session. The project is under way: the ORC-01 before you ended with $((ctx / 1000))k tokens of context, and you take over from tasqx and .swarm/events.jsonl, which hold everything. Follow <start>, then read the tail of the log. From the log:
 Open tasks:
-$(echo "$d" | jq -r '.open_tasks[-25:][] | "- " + .')
+$(printf '%s\n' "$d" | jq -r '.open_tasks[-25:][] | "- " + .')
 Workers who owe you an answer:
-$(echo "$d" | jq -r 'if (.owes | length) == 0 then "- none" else .owes[] | "- " + . end')
+$(printf '%s\n' "$d" | jq -r 'if (.owes | length) == 0 then "- none" else .owes[] | "- " + . end')
 Open escalations:
-$(echo "$d" | jq -r 'if (.open | length) == 0 then "- none" else .open[] | "- \(.id): \(.q)" end')
+$(printf '%s\n' "$d" | jq -r 'if (.open | length) == 0 then "- none" else .open[] | "- \(.id): \(.q)" end')
 The message that woke you:
 $3"
                  fi
@@ -1016,8 +1016,8 @@ $3"
                    pause)  signal_swarm STOP "$prefix"; list_rm "$pf" "$prefix"; grep -qsx "$prefix" "$hf" || echo "$prefix" >> "$hf"; what='Paused by you' ;;
                    resume) why=$(over_budget); [ -z "$why" ] || { echo "swarm: not resumed, $why: raise it first with swarm budget USD" >&2; exit 1; }
                            signal_swarm CONT "$prefix"; list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; what='Resumed by you' ;;
-                   stop)   echo "$rows" | while read -r row; do end_session "$row" 1 >/dev/null; done
-                           list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; unregister_project "$prefix"; n=$(echo "$rows" | grep -c .); what="Stopped by you: $n session$([ "$n" = 1 ] || echo s) ended" ;;
+                   stop)   printf '%s\n' "$rows" | while read -r row; do end_session "$row" 1 >/dev/null; done
+                           list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; unregister_project "$prefix"; n=$(printf '%s\n' "$rows" | grep -c .); what="Stopped by you: $n session$([ "$n" = 1 ] || echo s) ended" ;;
                  esac
                  "$kit/bin/swarm-log" swarm "$1" - "$what" "{\"free\":$(mem_free)}"
                  echo "$prefix: $what" ;;
@@ -1028,12 +1028,12 @@ $3"
                  [ -n "$t" ] && [ ${#t} -le 2000 ] || { echo "usage: swarm say \"<text>\" (at most 2000 characters)" >&2; exit 1; }
                  [ -f .swarm/events.jsonl ] || { echo "swarm: no .swarm/events.jsonl here: run it in the project folder" >&2; exit 1; }
                  id=msg-$(( $(grep -c '"type":"user_message"' .swarm/events.jsonl || true) + 1 ))
-                 "$kit/bin/swarm-log" swarm user_message - "You: $(echo "$t" | head -c 120)" "$(jq -cn --arg i "$id" --arg t "$t" '{id: $i, text: $t}')"
+                 "$kit/bin/swarm-log" swarm user_message - "You: $(printf '%s\n' "$t" | head -c 120)" "$(jq -cn --arg i "$id" --arg t "$t" '{id: $i, text: $t}')"
                  row=$(agents_json | jq -c --arg n "$prefix-ORC-01" '[.[] | select(.name == $n)] | last // empty')
                  # An idle ORC-01 without a live inbox watcher (a session started before plugins/swarm-hooks had one) would
                  # never hear it: stop it, so the wake below resumes it with the message.
-                 if [ -n "$row" ] && [ "$(echo "$row" | jq -r .status)" = idle ] && ! kill -0 "$(cat .swarm/orc-watch 2>/dev/null || echo x)" 2>/dev/null; then
-                   claude stop "$(echo "$row" | jq -r .id)" >/dev/null 2>&1 || true
+                 if [ -n "$row" ] && [ "$(printf '%s\n' "$row" | jq -r .status)" = idle ] && ! kill -0 "$(cat .swarm/orc-watch 2>/dev/null || echo x)" 2>/dev/null; then
+                   claude stop "$(printf '%s\n' "$row" | jq -r .id)" >/dev/null 2>&1 || true
                    for _ in 1 2 3 4 5; do agents_json | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null || { row=; break; }; sleep 1; done
                  fi
                  if [ -z "$row" ]; then
@@ -1073,11 +1073,11 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else echo "Run in a terminal: claude attach $id"; fi ;;
   resources)     # swarm resources [--json]: the machine as the resource manager sees it.
                  [ "${2:-}" != --json ] || { resources_json; exit; }
-                 r=$(resources_json); box_head "resources · $(echo "$r" | jq -r .profile)"
-                 box_row strain "$(echo "$r" | jq -r 'if .known then "\(.state) · swap \(.swap)/s · load \(.load)/core" else "no reading (no guard running)" end')"
-                 box_row workers "$(echo "$r" | jq -r '"\(.running) of \(if .budget == 0 then "no limit" else .budget end)"')"
-                 box_row heavy "$(echo "$r" | jq -r '"\(.heavy.busy) of \(.heavy.slots) slots building"')"
-                 box_row eased "$(echo "$r" | jq -r 'if (.throttle.actions | length) == 0 then "nothing" else (.throttle.actions | map(.kind + " " + .what) | join(", ")) end')"
+                 r=$(resources_json); box_head "resources · $(printf '%s\n' "$r" | jq -r .profile)"
+                 box_row strain "$(printf '%s\n' "$r" | jq -r 'if .known then "\(.state) · swap \(.swap)/s · load \(.load)/core" else "no reading (no guard running)" end')"
+                 box_row workers "$(printf '%s\n' "$r" | jq -r '"\(.running) of \(if .budget == 0 then "no limit" else .budget end)"')"
+                 box_row heavy "$(printf '%s\n' "$r" | jq -r '"\(.heavy.busy) of \(.heavy.slots) slots building"')"
+                 box_row eased "$(printf '%s\n' "$r" | jq -r 'if (.throttle.actions | length) == 0 then "nothing" else (.throttle.actions | map(.kind + " " + .what) | join(", ")) end')"
                  box_status "$c_ok" ok 'swarm config resources auto|eco|max' ;;
   permit)        # swarm permit ASK-ID allow|deny: your answer to a session's permission request (plugins/swarm-hooks logged it
                  # as `waiting` with that ask id; the dashboard's Approve and Deny run this). The waiting hook hands it on.
@@ -1092,12 +1092,12 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  echo "$3 $2" ;;
   cost)          # swarm cost [--json]: this project's tokens and estimated cost so far, per session (the dashboard reads --json).
                  [ "${2:-}" != --json ] || { cost_json; exit; }
-                 c=$(cost_json); b=$(echo "$c" | jq -r '.budget // empty')
+                 c=$(cost_json); b=$(printf '%s\n' "$c" | jq -r '.budget // empty')
                  box_head "cost · project $prefix"
-                 box_row spent "$(printf '$%.2f' "$(echo "$c" | jq -r .usd)") (estimate, list prices)$([ -z "$b" ] || echo " of \$$b")"
+                 box_row spent "$(printf '$%.2f' "$(printf '%s\n' "$c" | jq -r .usd)") (estimate, list prices)$([ -z "$b" ] || echo " of \$$b")"
                  h='def h: if . >= 1e6 then "\(. / 1e5 | round / 10)M" elif . >= 1e3 then "\(. / 100 | round / 10)k" else tostring end;'
-                 box_row tokens "$(echo "$c" | jq -r "$h"'"\(.in + .cacheWrite + .cacheRead | h) in (\(.cacheRead | h) cached) · \(.out | h) out"')"
-                 echo "$c" | jq -r "$h"'.agents | to_entries | sort_by(-.value.usd) | .[] | "\(.key)\t\(.value.usd)\t\(.value.out | h) out"' |
+                 box_row tokens "$(printf '%s\n' "$c" | jq -r "$h"'"\(.in + .cacheWrite + .cacheRead | h) in (\(.cacheRead | h) cached) · \(.out | h) out"')"
+                 printf '%s\n' "$c" | jq -r "$h"'.agents | to_entries | sort_by(-.value.usd) | .[] | "\(.key)\t\(.value.usd)\t\(.value.out | h) out"' |
                    while IFS=$(printf '\t') read -r n v o; do box_row "${n#"$prefix"-}" "$(printf '$%.2f · %s' "$v" "$o")"; done
                  box_status "$c_ok" "$([ -n "$b" ] && echo "budget \$$b" || echo 'no budget')" 'swarm budget USD|off' ;;
   budget)        # swarm budget [USD|off]: this project's spending limit. The guard pauses the whole swarm when the estimate
@@ -1105,7 +1105,7 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  case "${2:-}" in
                    off) cfg_set budget '' "$pcfg" ;;
                    '') ;;
-                   *) echo "$2" | grep -qE '^[0-9]+(\.[0-9]+)?$' || { echo "usage: swarm budget [USD|off]" >&2; exit 1; }; cfg_set budget "$2" "$pcfg" ;;
+                   *) printf '%s\n' "$2" | grep -qE '^[0-9]+(\.[0-9]+)?$' || { echo "usage: swarm budget [USD|off]" >&2; exit 1; }; cfg_set budget "$2" "$pcfg" ;;
                  esac
                  exec "$0" cost ;;
   sessions)      # This project's sessions as JSON (name, state, status, startedAt): the dashboard shows who really runs.
@@ -1186,7 +1186,7 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  # persisted call must come out with tokens in and out, or a changed layout would quietly price at $0.
                  sid=$( (cd "$tmp" && claude -p ok --model haiku --max-turns 1 --output-format json --setting-sources project,local --strict-mcp-config </dev/null 2>/dev/null) | jq -r '.session_id // empty')
                  c=$(usage_lines check "$(transcripts)"/*/"$sid".jsonl | price_json)
-                 if [ -n "$sid" ] && [ "$(echo "$c" | jq '.in + .cacheWrite + .cacheRead > 0 and .out > 0')" = true ]; then echo "ok    cost: a transcript prices ($(echo "$c" | jq -r '"\(.in + .cacheWrite + .cacheRead) in, \(.out) out"'))"
+                 if [ -n "$sid" ] && [ "$(printf '%s\n' "$c" | jq '.in + .cacheWrite + .cacheRead > 0 and .out > 0')" = true ]; then echo "ok    cost: a transcript prices ($(printf '%s\n' "$c" | jq -r '"\(.in + .cacheWrite + .cacheRead) in, \(.out) out"'))"
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;

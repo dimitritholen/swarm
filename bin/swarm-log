@@ -41,8 +41,8 @@ case $2 in task_complete|assign)
     awk '/"type":"project_start"/ { l = ""; next } { l = $0 } END { print l }')
   if [ -n "$prev" ] && [ "$3" != - ]; then
     if [ "$2" = task_complete ]; then
-      echo "swarm-log: #$3 is already complete ($(echo "$prev" | jq -r '"\(.actor) at \(.ts)"')): nothing logged" >&2; exit 0; fi
-    echo "swarm-log: #$3 is already assigned ($(echo "$prev" | jq -r '"to \(.data.to) at \(.ts)"')): to move it, log reassign; to send its worker more, message" >&2; exit 2
+      echo "swarm-log: #$3 is already complete ($(printf '%s\n' "$prev" | jq -r '"\(.actor) at \(.ts)"')): nothing logged" >&2; exit 0; fi
+    echo "swarm-log: #$3 is already assigned ($(printf '%s\n' "$prev" | jq -r '"to \(.data.to) at \(.ts)"')): to move it, log reassign; to send its worker more, message" >&2; exit 2
   fi ;;
 esac
 jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg actor "$actor" --arg type "$2" \

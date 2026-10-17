@@ -1352,3 +1352,26 @@ test('swarm-hooks: text a command carries (a heredoc, a double-quoted string) is
   assert.match(hook(`osascript -e "tell application \\"System Events\\" to keystroke \\"a\\""`), /types into another app/);
   assert.match(hook(`cat <<'EOF' > x\ntext\nEOF\nnpm test`), /swarm heavy sh -c/);
 });
+
+test('guard supervision survives event text with escaped newlines and backslashes (macOS sh echo expands them)', () => {
+  const g = (p) => p.e.PATH.split(':')[0];
+  // The colq run: a waiting event carried a multi-line command, and every `echo "$r" | jq` after it failed, so the guard
+  // neither completed a merged task nor released a closed project.
+  const p = supervised('nl', [
+    { ts: iso(30), actor: 'nl-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(20), actor: 'nl-WRI-01', type: 'waiting', summary: 'Asks you', data: { ask: '1-1', kind: 'permission', message: 'Allow Bash: python3 - <<EOF\nH="""a\\nb"""\nEOF\necho \\\\done' } },
+    { ts: iso(10), actor: 'nl-QA-01', type: 'review_pass', task: '5', summary: 'PASS line1\nline2' },
+    { ts: iso(9), actor: 'nl-DEV-01', type: 'merged', task: '5', summary: 'merged' }
+  ], { live: [{ name: 'nl-ORC-01', status: 'busy' }] });
+  fs.writeFileSync(path.join(g(p), 'tasqx'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const r = repo(p.dir); const c = r.commit('five.txt', '5');
+  fs.writeFileSync(path.join(p.dir, '.swarm/events.jsonl'), p.log().map((x) => JSON.stringify(x.task === '5' ? Object.assign(x, { data: { commit: c } }) : x)).join('\n') + '\n');
+  const run1 = run(['guard', 'supervise'], { cwd: path.dirname(p.cfg), env: p.e });
+  assert.equal(run1.status, 0, run1.stderr);
+  assert.equal(run1.stdout.trim(), 'complete nl #5');
+  fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify({ ts: iso(0), actor: 'nl-ORC-01', type: 'project_close', task: null, summary: 'done', data: {} }) + '\n');
+  fs.writeFileSync(path.join(g(p), 'claude'), `#!/bin/sh\n[ "$1" != stop ] || echo '[]' > "$SWARM_AGENTS"\n`, { mode: 0o755 });
+  fs.writeFileSync(p.e.SWARM_AGENTS, JSON.stringify([{ name: 'nl-ORC-01', id: 'o', status: 'idle' }]));
+  assert.equal(p.tick(), 'release nl nl-ORC-01');
+  assert.equal(p.registry(), '');
+});
