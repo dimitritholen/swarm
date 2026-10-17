@@ -10,6 +10,10 @@ if [ -z "$SWARM_LOG" ]; then
   [ -d "$d/.swarm" ] || { d=$PWD; mkdir -p .swarm; }
   SWARM_LOG=$d/.swarm/events.jsonl
 fi
+# The event types of the contract (test/verify-run.js checks a log against the same list; a test keeps them equal). An
+# invented type broke swarm verify: ORC-01 logged test_cmd in the keyq run. A note that fits no type is a decision.
+types=' accept reject project_start project_close phase hire release task_create assign reassign decision advice_request advice message review_assign test_assign task_complete escalate stall task_start delivered merged blocked review_pass review_fail test_pass test_fail waiting reply chat ask_closed pause resume stop answer wake permit capacity hold throttle user_message gate orc_stop orc_fresh '
+case $types in *" $2 "*) ;; *) echo "swarm-log: no event type \"$2\": use one of$types(a decision for anything else)" >&2; exit 2 ;; esac
 # An actor written without its project prefix (ORC-01) gets it, the same way bin/swarm derives it from the folder name.
 case $1 in
   *-*-*|*[!A-Z0-9-]*) actor=$1 ;;

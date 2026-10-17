@@ -1502,3 +1502,15 @@ test('swarm chat takes a Markdown reply on stdin, so backticks reach the dashboa
   const e = p.log().pop(); assert.deepEqual([e.type, e.summary, e.data.re], ['chat', reply, 'msg-3']);
   assert.equal(run(['chat', 'msg-4', '-'], { cwd: p.dir, env: p.e, input: '' }).status, 1, 'an empty reply is refused');
 });
+
+test('swarm-log refuses an event type outside the contract, and knows the same types as swarm verify', () => {
+  const dir = tmp(); fs.mkdirSync(path.join(dir, '.swarm'));
+  const log = (type) => spawnSync(path.join(kit, 'bin/swarm-log'), ['tc-ORC-01', type, '-', 'Test command set: npm test'], { cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { SWARM_SESSION: '' }) });
+  // The keyq run: ORC-01 invented test_cmd, and swarm verify failed on it at the end.
+  const r = log('test_cmd'); assert.equal(r.status, 2); assert.match(r.stderr, /no event type "test_cmd": use one of .* decision /);
+  assert.equal(log('decision').status, 0);
+  const own = fs.readFileSync(path.join(kit, 'bin/swarm-log'), 'utf8').match(/^types=' (.*) '$/m)[1].split(' ').sort();
+  const v = fs.readFileSync(path.join(kit, 'test/verify-run.js'), 'utf8');
+  const known = [...new Set((v.match(/const KNOWN = \[\.\.\.new Set\('([^']+)'/)[1] + ' ' + v.match(/const KIT = '([^']+)'/)[1]).split(' '))].sort();
+  assert.deepEqual(own, known);
+});
