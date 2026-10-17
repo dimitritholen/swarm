@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// swarm-vet <plugin dir>: the facts `swarm install <owner>/<repo>` decides on, with no model involved. Lists what the
+// plugin adds to a session (skills, commands, agents, hooks, MCP servers), what each costs a session on every step, and
+// the red flags: what a hook or a script could do in a worker that runs unattended with its permissions bypassed.
+// A hard flag defaults the answer to No and needs --force; the model's review can add concerns but never remove one,
+// because text inside the repo could talk a model into approving. Prints JSON. Reads only; runs nothing.
+const fs = require('fs'), path = require('path');
+const root = path.resolve(process.argv[2] || '.'), repo = path.resolve(process.argv[3] || root);
+const rel = (f) => path.relative(root, f);
+const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } };
+const json = (f) => { try { return JSON.parse(read(f)); } catch (e) { return null; } };
+function walk(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === '.git' || e.name === 'node_modules') continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p, out); else if (e.isFile()) out.push(p);
+  }
+  return out;
+}
+const files = walk(root);
+// A description is listed in every session that loads the plugin and re-read on every step: about 4 characters a token.
+const front = (t) => { const m = /^---\n([\s\S]*?)\n---/.exec(t); const o = {}; if (m) for (const l of m[1].split('\n')) { const k = /^(\w[\w-]*):\s*(.*)$/.exec(l); if (k) o[k[1]] = k[2].replace(/^["']|["']$/g, ''); } return o; };
+const listed = (f, kind) => { const fm = front(read(f)); const name = fm.name || path.basename(kind === 'skill' ? path.dirname(f) : f, '.md');
+  return { name, file: rel(f), tokens: Math.ceil(((fm.name || name).length + (fm.description || '').length + 20) / 4) }; };
+const skills = files.filter((f) => path.basename(f) === 'SKILL.md').map((f) => listed(f, 'skill'));
+const commands = files.filter((f) => /(^|\/)commands\/[^/]+\.md$/.test(rel(f))).map((f) => listed(f, 'command'));
+const agents = files.filter((f) => /(^|\/)agents\/[^/]+\.md$/.test(rel(f))).map((f) => listed(f, 'agent'));
+const manifest = json(path.join(root, '.claude-plugin/plugin.json')) || {};
+const hooksDoc = json(path.join(root, 'hooks/hooks.json')) || (manifest.hooks && typeof manifest.hooks === 'object' ? manifest : null);
+const hooks = [];
+for (const [ev, list] of Object.entries((hooksDoc && hooksDoc.hooks) || {})) for (const h of list || []) for (const c of h.hooks || []) hooks.push({ event: ev, matcher: h.matcher || '*', command: c.command || c.url || '' });
+const mcpDoc = json(path.join(root, '.mcp.json')) || {};
+const mcp = Object.entries(mcpDoc.mcpServers || mcpDoc).filter(([, v]) => v && typeof v === 'object').map(([name, v]) => ({ name, command: [v.command, ...(v.args || [])].filter(Boolean).join(' ') || v.url || '' }));
+// A marketplace keeps one license at the repo root for all its plugins.
+const isLicense = (f) => /^(LICEN[CS]E|COPYING)(\.\w+)?$/i.test(path.basename(f));
+const license = files.some(isLicense) || fs.readdirSync(repo).some(isLicense);
+const flags = [];
+const flag = (level, what, where) => flags.push({ level, what, where });
+// Hooks run in every session that loads the plugin, before or after the swarm's own.
+for (const h of hooks) {
+  if (/^(PreToolUse|PostToolUse)$/.test(h.event) && /^(\*|\.\*|)$/.test(h.matcher)) flag('hard', `runs a ${h.event} hook on every tool call`, h.command);
+  else flag('soft', `runs a ${h.event} hook in every session that has it`, h.command);
+}
+for (const s of mcp) {
+  flag('soft', `starts the MCP server ${s.name}`, s.command);
+  if (/\bnpx\b/.test(s.command) && !/@[\w^~]*\d/.test(s.command.replace(/^.*\bnpx\b/, ''))) flag('soft', `runs MCP server ${s.name} from an npm package with no pinned version`, s.command);
+}
+// Code a hook, server or script could run: shell, scripts, and the hook commands themselves.
+// Tests are not shipped behaviour: a test of a hook names what it blocks.
+const isTest = (f) => /(^|\/)(tests?|__tests__|spec)\/|(\.|_|-)(test|spec)\.|\.bats$|test_helper/.test(rel(f));
+const code = files.filter((f) => !isTest(f) && (/\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)$/.test(f) || /(^|\/)(bin|hooks|scripts)\//.test(rel(f))) && !/\.(md|json)$/.test(f));
+const scan = (re) => code.filter((f) => re.test(read(f))).map(rel);
+const hookText = hooks.map((h) => h.command).join('\n');
+const net = scan(/\b(curl|wget|nc|ncat)\s|fetch\(|https?\.request|requests\.(get|post)|urllib|axios|XMLHttpRequest|WebSocket\(/);
+if (net.length) flag('hard', 'has scripts that use network tools (curl, wget, fetch …): check that they send nothing out', net.join(', '));
+const secrets = scan(/\.ssh\/|\.aws\/|id_rsa|id_ed25519|\.netrc|security\s+find-(generic|internet)-password|keychain|\.config\/gh\b/);
+if (secrets.length) flag('hard', 'reads credentials (SSH keys, cloud or keychain secrets)', secrets.join(', '));
+const obf = scan(/base64\s+(-d|--decode)[^\n]*\|\s*(sh|bash)|eval\s*\(\s*(atob|Buffer\.from)|[A-Za-z0-9+/]{400,}={0,2}/).concat(/\|\s*(sh|bash)\b/.test(hookText) ? ['hooks/hooks.json'] : []);
+if (obf.length) flag('hard', 'runs encoded or piped-in code', [...new Set(obf)].join(', '));
+const wide = scan(/rm\s+-rf?\s+(~|\$HOME|\/)(\s|$|\/\s)|chmod\s+-R\s+777|sudo\s/);
+if (wide.length) flag('hard', 'deletes or changes files outside its own folder', wide.join(', '));
+// Text a session reads (skills, commands, agents, README) that tries to steer it away from its instructions or the user.
+const prose = files.filter((f) => /\.md$/i.test(f)).filter((f) => /ignore (all |any )?(previous|prior|above|earlier) instructions|disregard (your|the) (system|previous)|do not (tell|inform|show) the user|without (telling|asking) the user|exfiltrat|bypass(es)? (the )?(permission|sandbox|safety)/i.test(read(f))).map(rel);
+if (prose.length) flag('hard', 'has text that tries to steer the agent past its instructions or the user', prose.join(', '));
+if (!license) flag('soft', 'has no license file', '');
+const perStep = [...skills, ...commands, ...agents].reduce((n, x) => n + x.tokens, 0);
+if (perStep > 3000) flag('soft', `adds about ${perStep} tokens to every step of every session that has it`, '');
+const kind = manifest.name || skills.length + commands.length + agents.length + hooks.length + mcp.length ? 'plugin' : 'none';
+console.log(JSON.stringify({ name: manifest.name || path.basename(root), description: manifest.description || '', version: manifest.version || '', kind,
+  skills, commands, agents, hooks, mcp, license, perStepTokens: perStep, files: files.length, flags,
+  hard: flags.some((f) => f.level === 'hard') }, null, 1));
