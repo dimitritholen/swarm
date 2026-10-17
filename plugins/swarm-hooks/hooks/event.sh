@@ -28,11 +28,21 @@ inside() { case ${1#/private} in "${root#/private}"|"${root#/private}"/*|/tmp/*|
 # folder does not exist (then there is nothing to remove there).
 resolve() { case $2 in ('~'*) p=$HOME${2#'~'} ;; ('$HOME'*) p=$HOME${2#'$HOME'} ;; ('$CLAUDE_JOB_DIR'*) p=$jd${2#'$CLAUDE_JOB_DIR'} ;; ('${CLAUDE_JOB_DIR}'*) p=$jd${2#'${CLAUDE_JOB_DIR}'} ;; (/*) p=$2 ;; (*) p=$1/$2 ;; esac
   if [ -d "$p" ]; then (cd "$p" && pwd -P); else d=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) && echo "$d/$(basename "$p")"; fi; }
+# What of a Bash command runs, as opposed to text it carries: heredoc bodies and double-quoted strings go. A README
+# written through `python3 <<'EOF'` that showed `npm install -g .` was asked as a machine-wide install, and a swarm-log
+# summary saying "npm test 15/15" went through a heavy slot (the colq and tabq runs).
+# ponytail: a command hidden in a double-quoted `sh -c "..."` is not seen either; single quotes stay, so sh -c '...' is.
+code_of() { printf '%s\n' "$1" | awk '
+  doc { t = $0; sub(/^\t+/, "", t); if (t == end) { doc = 0; print } ; next }
+  { print; if (match($0, /<<-?[ \t]*[\047"]?[A-Za-z_][A-Za-z0-9_]*/)) { end = substr($0, RSTART, RLENGTH); sub(/^<<-?[ \t]*[\047"]?/, "", end); doc = 1 } }' |
+  sed 's/"[^"]*"/""/g'; }
 # Why a Bash command needs the user's own consent (a system setting, typing into another app, a machine-wide install), or
-# nothing.
-consent() { printf '%s' "$1" | awk -v s='(^|[;&|(`[:space:]])' '
-  $0 ~ s"osascript" && (/appearance preferences|dark mode|AppleInterfaceStyle|set [^\047]*preferences/ || /System Events"? to (shut down|restart|log out|sleep)/) { print "changes a macOS system setting"; exit }
-  $0 ~ s"osascript" && /System Events/ && /keystroke|key code/ { print "types into another app"; exit }
+# nothing. An osascript is judged on its whole script, which sits in its quoted arguments.
+consent() { c=$(code_of "$1")
+  if printf '%s' "$c" | grep -qE '(^|[;&|(`[:space:]])osascript'; then printf '%s' "$1" | awk '
+  (/appearance preferences|dark mode|AppleInterfaceStyle|set [^\047]*preferences/ || /System Events"? to (shut down|restart|log out|sleep)/) { print "changes a macOS system setting"; exit }
+  /System Events/ && /keystroke|key code/ { print "types into another app"; exit }'
+  fi | grep . || printf '%s' "$c" | awk -v s="(^|[;&|(\`'[:space:]])" '
   $0 ~ s"(defaults[[:space:]]+(write|delete)|tccutil|launchctl|networksetup|pmset|scutil|systemsetup)([[:space:]]|$)" { print "changes a system setting"; exit }
   $0 ~ s"killall[[:space:]]+(Dock|Finder|SystemUIServer|ControlCenter)" { print "restarts a part of the desktop"; exit }
   $0 ~ s"(brew[[:space:]]+(install|uninstall|upgrade|reinstall|tap)|cargo[[:space:]]+install|gem[[:space:]]+install|pipx[[:space:]]+install)([[:space:]]|$)" { print "installs software for the whole machine"; exit }
@@ -56,7 +66,7 @@ case $event in
         case $cmd in (*"swarm heavy"*|*"swarm pw"*) ;; (*)
           # Words inside a double-quoted string are text, not a command: a swarm-log summary saying "npm test 15/15"
           # once sent a log line through a heavy slot.
-          via=$(printf '%s' "$cmd" | sed 's/"[^"]*"/""/g' | awk -v s="$s" '
+          via=$(code_of "$cmd" | awk -v s="$s" '
             $0 ~ s"(npx[[:space:]]+)?playwright[[:space:]]+test" { print "pw"; exit }
             $0 ~ s"cargo[[:space:]]+(build|test|run|check|clippy|bench|tauri|nextest)([[:space:]]|$)" ||
             $0 ~ s"(npm|pnpm|yarn|bun)[[:space:]]+(run[[:space:]]+)?(build|test|e2e|tauri)([[:space:]]|$)" ||

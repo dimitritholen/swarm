@@ -1336,3 +1336,19 @@ test('guard: a stale deaf mark never stops a busy ORC-01, and one stopped for it
   assert.equal(q.tick(), 'orc_stop fz\nwake fz fresh');
   assert.match(q.calls(), /You are a fresh ORC-01 session[\s\S]*restarted you fresh/);
 });
+
+test('swarm-hooks: text a command carries (a heredoc, a double-quoted string) is not asked about and not sent to a heavy slot', () => {
+  const root = path.join(tmp(), 'tx');
+  const hook = (command) => spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], {
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: root }), encoding: 'utf8',
+    env: Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: root, SWARM_SESSION: 'tx-WRI-01' }) }).stdout;
+  // The colq run: WRI-01 wrote the README through a heredoc that shows a global install and a test run.
+  const readme = `cd ${root} && python3 - <<'EOF'\nH="""## Install\n\n    npm install -g .\n\nThen npm test, or brew install node.\n"""\nopen("README.md","w").write(H)\nEOF\necho written`;
+  assert.equal(hook(readme), '', 'nothing to ask, nothing to route');
+  assert.equal(hook('git commit -m "Document npm install -g . and cargo install"'), '');
+  // What runs is still seen: after the heredoc, in single quotes, and on its own.
+  assert.match(hook(`cat > notes.txt <<EOF\nplain\nEOF\nnpm install -g typescript`), /installs software for the whole machine/);
+  assert.match(hook(`sh -c 'brew install jq'`), /installs software for the whole machine/);
+  assert.match(hook(`osascript -e "tell application \\"System Events\\" to keystroke \\"a\\""`), /types into another app/);
+  assert.match(hook(`cat <<'EOF' > x\ntext\nEOF\nnpm test`), /swarm heavy sh -c/);
+});
