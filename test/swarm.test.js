@@ -1407,7 +1407,10 @@ test('swarm-hooks: a global npm install into a prefix of its own is not the mach
   // The selq run: the tester checked the README install step in its own scratch folder.
   assert.equal(reason('d=$CLAUDE_JOB_DIR/tmp/pfx; rm -rf $d; npm install -g . --prefix $d >/dev/null 2>&1; $d/bin/selq --version'), '');
   assert.equal(reason('npm i --global x --prefix=./vendor'), '');
-  for (const c of ['npm install -g typescript', 'npm i -g x --prefix /usr/local', 'pnpm add -g x --prefix ~', 'npm i -g x --prefix "$HOME"', 'npm i -g x --prefix $HOME']) {
+  // The varq run: a quoted prefix variable read as an empty prefix, and the tester's scratch install waited on the user.
+  assert.equal(reason('D=$(mktemp -d "$CLAUDE_JOB_DIR/tmp/pk.XXXX"); npm install -g --prefix "$D" . >/dev/null 2>&1 && "$D/bin/varq" --version'), '');
+  for (const c of ['npm install -g typescript', 'npm i -g x --prefix /usr/local', 'pnpm add -g x --prefix ~', 'npm i -g x --prefix "$HOME"', 'npm i -g x --prefix $HOME',
+    'npm i -g x --prefix ""', "npm i -g x --prefix '/opt/homebrew'", 'npm i -g x --prefix="~/"']) {
     assert.match(reason(c), /installs software for the whole machine/, c);
   }
 });

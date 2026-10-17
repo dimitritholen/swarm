@@ -39,17 +39,22 @@ code_of() { printf '%s\n' "$1" | awk '
 # Why a Bash command needs the user's own consent (a system setting, typing into another app, a machine-wide install), or
 # nothing. An osascript is judged on its whole script, which sits in its quoted arguments.
 consent() { c=$(code_of "$1")
+  # Whether a global install goes into a prefix of its own, judged on the raw command: code_of empties quoted strings, so
+  # in the varq run the tester's --prefix "$D" read as an empty prefix, and its scratch install waited on the user.
+  own=0
+  if printf '%s' "$1" | grep -qE -- '--prefix[= ]+[^[:space:]]' &&
+     ! printf '%s' "$1" | grep -qE -- "--prefix[= ]+(\"\"|''|[\"']?(/usr|/opt|/Library|~/?([\"'[:space:]]|\$)|\\\$HOME/?([\"'[:space:]]|\$)))"; then own=1; fi
   if printf '%s' "$c" | grep -qE '(^|[;&|(`[:space:]])osascript'; then printf '%s' "$1" | awk '
   (/appearance preferences|dark mode|AppleInterfaceStyle|set [^\047]*preferences/ || /System Events"? to (shut down|restart|log out|sleep)/) { print "changes a macOS system setting"; exit }
   /System Events/ && /keystroke|key code/ { print "types into another app"; exit }'
-  fi | grep . || printf '%s' "$c" | awk -v s="(^|[;&|(\`'[:space:]])" '
+  fi | grep . || printf '%s' "$c" | awk -v own=$own -v s="(^|[;&|(\`'[:space:]])" '
   $0 ~ s"(defaults[[:space:]]+(write|delete)|tccutil|launchctl|networksetup|pmset|scutil|systemsetup)([[:space:]]|$)" { print "changes a system setting"; exit }
   $0 ~ s"killall[[:space:]]+(Dock|Finder|SystemUIServer|ControlCenter)" { print "restarts a part of the desktop"; exit }
   $0 ~ s"(brew[[:space:]]+(install|uninstall|upgrade|reinstall|tap)|cargo[[:space:]]+install|gem[[:space:]]+install|pipx[[:space:]]+install)([[:space:]]|$)" { print "installs software for the whole machine"; exit }
   # A global install into a prefix of its own (a scratch folder, the project) leaves the machine alone: in the selq run
   # the tester checked a README install step with npm install -g . --prefix $CLAUDE_JOB_DIR/tmp/pfx. Under /usr, /opt
   # or /Library, at the home folder, or with no prefix, it does not.
-  $0 ~ s"(npm|pnpm|yarn)[[:space:]].*(-g|--global)([[:space:]]|$)" && !($0 ~ /--prefix[= ]+[^[:space:]]/ && $0 !~ /--prefix[= ]+(""|["\047]?(\/usr|\/opt|\/Library|~\/?[[:space:]]|~\/?$|\$HOME\/?[[:space:]]|\$HOME\/?$))/) { print "installs software for the whole machine"; exit }
+  $0 ~ s"(npm|pnpm|yarn)[[:space:]].*(-g|--global)([[:space:]]|$)" && !own { print "installs software for the whole machine"; exit }
   $0 ~ s"pip3?[[:space:]]+install[[:space:]].*--user" { print "installs software for the whole machine"; exit }'; }
 case $event in
   PreToolUse)
