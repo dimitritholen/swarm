@@ -1679,6 +1679,7 @@ test('swarm restart continues a stopped run: registered again, ORC-01 fresh with
   assert.match(call, /--bg .* -n rs-ORC-01 /); assert.match(call, /You are a fresh ORC-01 session/);
   assert.match(call, /The user stopped this swarm .* and restarted it now/); assert.match(call, /#4 Parser/); assert.match(call, /log reassign, not assign/);
   assert.equal(p.log().pop().type, 'restart');
+  p.tick(); assert.match(p.registry(), /^rs\t/, 'the guard does not take the restarted run for closed (the stop before it ended it)');
   assert.equal(sw('restart').status, 1, 'not stopped: nothing to restart');
   const D = (() => { const ctx = { globalThis: {} }; ctx.globalThis = ctx; require('vm').runInNewContext(fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8').split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0], ctx); return ctx.SwarmDerive; })();
   assert.equal(D.derive(D.parseJsonl(fs.readFileSync(path.join(p.dir, '.swarm/events.jsonl'), 'utf8'))).project.stopped, null, 'the dashboard drops its Stopped banner');

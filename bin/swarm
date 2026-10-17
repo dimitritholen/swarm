@@ -364,7 +364,8 @@ run_state() {
     # PRD-01 owns the verdict: a QA end-to-end pass logged as accept (selq run) is not product acceptance.
     | ([$ev[] | select((.type == "accept" or .type == "reject") and (.actor | test("-PRD-[0-9]+$")))] | last) as $verdict
     | ([$ev[] | select(.type == "task_create" or .type == "task_complete") | t] | max // 0) as $worked
-    | { ended: any($ev[]; .type == "project_close" or .type == "stop"),
+    # Ended by a close or a stop, unless a restart came after it: the restarted varq run was taken for closed.
+    | { ended: ([$ev[] | select(.type == "project_close" or .type == "stop" or .type == "restart")] | last | .type // "" | . == "project_close" or . == "stop"),
         closable: (($tc | length) > 0 and all($tc[]; .) and $verdict.type == "accept" and ($verdict | t) >= $worked),
         closableAt: (if $verdict then $verdict | t else 0 end),
         orcLast: $ol, last: ([$ev[] | t] | max // 0),
