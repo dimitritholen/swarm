@@ -1437,3 +1437,17 @@ test('swarm verify and the dashboard take a milestone review or test that names 
   assert.ok(r.agents.includes('QA-01:assigned') || r.agents.some((a) => a.startsWith('QA-01')), r.agents.join(' '));
   assert.deepEqual(r.lanes, {}, 'no task lane moves');
 });
+
+test('a milestone review or test filed under a done task does not reopen it', () => {
+  const dir = path.join(tmp(), 'md'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true });
+  const ev = (actor, type, task, data) => JSON.stringify({ ts: '2026-10-17T07:00:00Z', actor, type, task, summary: type, data: data || {} });
+  // The topq run: ORC-01 filed M1's integration test under #1711, which was already complete.
+  fs.writeFileSync(path.join(dir, '.swarm/events.jsonl'), [ev('md-ORC-01', 'project_start', null), ev('md-ORC-01', 'task_create', '7'),
+    ev('md-ORC-01', 'task_complete', '7'), ev('md-ORC-01', 'review_assign', '7', { to: 'md-QA-01' }), ev('md-QA-01', 'review_pass', '7'),
+    ev('md-ORC-01', 'test_assign', '7', { to: 'md-TST-01' }), ev('md-TST-01', 'test_pass', '7')].join('\n') + '\n');
+  const out = spawnSync('node', [path.join(kit, 'test/verify-run.js'), dir], { encoding: 'utf8' });
+  assert.equal(out.stderr, '', 'no crash');
+  const r = JSON.parse(out.stdout);
+  assert.deepEqual(r.lanes, { done: 1 }, 'the done task stays done');
+  assert.ok(r.agents.includes('TST-01:idle') && r.agents.includes('QA-01:idle'), r.agents.join(' '));
+});
