@@ -60,7 +60,7 @@ test('guard: pauses the newest swarm whole while another runs, never the last on
       { name: 'b-ORC-01', pid: pb.pid, cwd: b, startedAt: 2 },
       { name: 'b-DEV-01', pid: pbw.pid, cwd: path.join(b, 'wt'), startedAt: 3 },
       { name: 'b-x-DEV-01', pid: pa.pid, cwd: a, startedAt: 4 },
-      { name: 'someone-else', pid: 1, cwd: '/', startedAt: 5 }
+      { name: 'someone-else', pid: 999991, cwd: '/', startedAt: 5 }
     ]));
     const tick = (free) => run(['guard', 'tick'], { cwd: a, env: env(cfg, { SWARM_MEM_FREE: free, SWARM_AGENTS: agents }) }).stdout.trim();
     assert.equal(tick('30'), '', 'enough memory: nothing happens');
@@ -329,7 +329,7 @@ test('guard supervision: heartbeat after a quiet spell, never while an escalatio
   const live = supervised('sd', [
     { ts: iso(40), actor: 'sd-ORC-01', type: 'project_start', summary: 'go' },
     { ts: iso(3), actor: 'sd-DEV-01', type: 'delivered', task: '1', summary: 'done' }
-  ], { live: [{ name: 'sd-ORC-01', id: 'o1', pid: 1 }] });
+  ], { live: [{ name: 'sd-ORC-01', id: 'o1', pid: 999991 }] });
   assert.equal(live.tick(), '', 'a running ORC-01 reads the log itself');
 });
 
@@ -1596,7 +1596,7 @@ test('ORC-01 starts fresh past 110k tokens by default, where re-reading its cont
 
 test('swarm-hooks: a message to a swarm session that has ended is refused, so it is woken with the swarm\'s settings', () => {
   const root = path.join(tmp(), 'sm'), agents = path.join(tmp(), 'agents.json');
-  fs.writeFileSync(agents, JSON.stringify([{ name: 'sm-ORC-01', status: 'idle', pid: 11 }, { name: 'sm-QA-01', status: 'busy', pid: 12 }, { name: 'brain', status: 'idle', pid: 13 }]));
+  fs.writeFileSync(agents, JSON.stringify([{ name: 'sm-ORC-01', status: 'idle', pid: 999991 }, { name: 'sm-QA-01', status: 'busy', pid: 999992 }, { name: 'brain', status: 'idle', pid: 999993 }]));
   const send = (from, to) => (JSON.parse(spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')], {
     input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to, message: 'MERGE #5' }, cwd: root }), encoding: 'utf8',
     env: Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: root, SWARM_SESSION: from, SWARM_AGENTS: agents }) }).stdout || '{}').hookSpecificOutput || {});
@@ -1645,14 +1645,14 @@ test('swarm stop is final: it shuts the door first, ends a session that starts m
   const p = supervised('st', [{ ts: iso(10), actor: 'st-ORC-01', type: 'project_start', summary: 'go' },
     { ts: iso(9), actor: 'st-ORC-01', type: 'task_create', task: '4', summary: 'x', data: { title: 'Parser' } },
     { ts: iso(8), actor: 'st-ORC-01', type: 'assign', task: '4', summary: 'x', data: { to: 'st-DEV-01' } }],
-    { live: [{ name: 'st-ORC-01', id: 'o1', sessionId: 'sid-st', status: 'idle', pid: 1 }, { name: 'st-DEV-01', id: 'd1', status: 'busy', pid: 2 }] });
+    { live: [{ name: 'st-ORC-01', id: 'o1', sessionId: 'sid-st', status: 'idle', pid: 999991 }, { name: 'st-DEV-01', id: 'd1', status: 'busy', pid: 999992 }] });
   const bin = p.e.PATH.split(':')[0];
   // The lenq run: the guard started a fresh ORC-01 a second before swarm stop, which ended the three it had listed and
   // missed the new one. Here the first claude stop brings up a new ORC-01, as that wake did.
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
 printf '%s\\n' "$*" >> "${bin}/calls"
 [ "$1" = stop ] || exit 0
-if [ ! -f "${bin}/raced" ]; then touch "${bin}/raced"; jq -c '[.[] | select(.id != "'"$2"'")] + [{"name":"st-ORC-01","id":"o2","status":"busy","pid":3}]' "$SWARM_AGENTS" > "$SWARM_AGENTS.t"
+if [ ! -f "${bin}/raced" ]; then touch "${bin}/raced"; jq -c '[.[] | select(.id != "'"$2"'")] + [{"name":"st-ORC-01","id":"o2","status":"busy","pid":999993}]' "$SWARM_AGENTS" > "$SWARM_AGENTS.t"
 else jq -c '[.[] | select(.id != "'"$2"'")]' "$SWARM_AGENTS" > "$SWARM_AGENTS.t"; fi; mv "$SWARM_AGENTS.t" "$SWARM_AGENTS"
 `, { mode: 0o755 });
   const sw = (...a) => run(a, { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'st' }) });

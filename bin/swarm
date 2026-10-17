@@ -260,7 +260,9 @@ paused_file() { echo "$(dirname "$gcfg")/paused"; }
 # Swarms the user paused (swarm pause, the dashboard's button): the guard never resumes them, nor counts them as running.
 held_file() { echo "$(dirname "$gcfg")/held"; }
 list_rm() { [ ! -f "$1" ] || { grep -vx "$2" "$1" > "$1.tmp" || true; mv "$1.tmp" "$1"; }; }
-proc_tree() { echo "$1"; for c in $(pgrep -P "$1"); do proc_tree "$c"; done; }
+# Never from pid 0 or 1: pid 1 is launchd, and its tree is every process on the machine. A test that gave swarm stop a
+# made-up session row with pid 1 sent TERM, then KILL, to all of the user's processes.
+proc_tree() { case $1 in (''|0|1|*[!0-9]*) return 0 ;; esac; echo "$1"; for c in $(pgrep -P "$1"); do proc_tree "$c"; done; }
 # Processes whose environment carries this session's CLAUDE_CODE_SESSION_ID, which Claude Code sets in every tool
 # command. That finds what a session detached from itself (a dev server, a build, a background command, all
 # reparented to launchd) by an exact id, never by a name or a folder.
