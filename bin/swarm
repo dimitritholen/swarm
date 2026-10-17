@@ -54,8 +54,9 @@ agents_json() { if [ -n "${SWARM_AGENTS:-}" ]; then cat "$SWARM_AGENTS"; elif [ 
 ctx_of() { [ -n "$1" ] || return 0
   tail -n 200 "$(transcripts)"/*/"$1".jsonl 2>/dev/null | grep '"usage"' | tail -1 | jq -r '.message.usage | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)' 2>/dev/null; }
 # Above this many tokens of context ORC-01 is started fresh, from tasqx and the log, instead of resumed: in one 9-hour
-# run its context grew from 47k to 359k tokens, re-read on every turn. `swarm config orc-context-k N`.
-orc_ctx_max() { v=$(cfg_get orc-context-k); echo $(( ${v:-180} * 1000 )); }
+# run its context grew from 47k to 359k tokens, re-read on every turn. 110k: replaying the keyq run's 436 steps, it reads
+# 30% fewer tokens than 180k for 5 fresh starts instead of 2 (90k needs 10). `swarm config orc-context-k N`.
+orc_ctx_max() { v=$(cfg_get orc-context-k); echo $(( ${v:-110} * 1000 )); }
 # The guard runs on this machine, started if it is not (a second one finds its slot taken and leaves). Wakes and hires
 # call it too, so a guard that ended or crashed comes back with the swarm. SWARM_NO_GUARD=1 skips it, for the tests.
 ensure_guard() { [ -n "${SWARM_NO_GUARD:-}" ] || { nohup "$kit/bin/swarm" guard </dev/null >/dev/null 2>&1 & }; }

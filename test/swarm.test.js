@@ -1559,3 +1559,14 @@ test('merge gate: after a gate, a re-review and a re-test of the merged commit l
   add({ actor: 'rg-TST-01', type: 'test_pass', task: '9', data: { commit: m } });
   assert.equal(p.tick(), 'complete rg #9');
 });
+
+test('ORC-01 starts fresh past 110k tokens by default, where re-reading its context stops paying', () => {
+  const p = supervised('fk', [{ ts: iso(10), actor: 'fk-ORC-01', type: 'project_start', summary: 'go' }],
+    { live: [{ name: 'fk-ORC-01', id: 'o1', sessionId: 'sid-fk', status: 'idle' }] });
+  const tr = path.join(path.dirname(p.cfg), '.claude/projects/x'); fs.mkdirSync(tr, { recursive: true });
+  const ctx = (k) => fs.writeFileSync(path.join(tr, 'sid-fk.jsonl'), JSON.stringify({ type: 'assistant', message: { id: 'm', usage: { input_tokens: 5, cache_read_input_tokens: k * 1000, cache_creation_input_tokens: 0 } } }) + '\n');
+  fs.writeFileSync(path.join(p.dir, '.swarm/orc-watch'), String(process.pid));
+  // The keyq run: ORC-01 re-read 120k tokens on average over 436 steps, $11.77 of $32.35; replayed, 110k cuts that by 30%.
+  ctx(100); assert.equal(p.tick(), '', 'under the limit');
+  ctx(115); assert.match(p.tick(), /^orc_stop fk/);
+});
