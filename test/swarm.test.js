@@ -1297,6 +1297,9 @@ test('self-closing waits for an ACCEPT after the last task, and asks at most thr
   const add = (e) => fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify(Object.assign({ ts: iso(0), task: null, summary: e.type, data: {} }, e)) + '\n');
   p.state({ wake: Math.floor(Date.now() / 1000) - 60 });
   assert.equal(p.tick(), '', 'the ACCEPT was for m1: m2 still waits for its acceptance');
+  add({ actor: 'sw-QA-01', type: 'accept', data: { milestone: 'm2' } });   // a QA pass logged as accept is not the verdict
+  add({ actor: 'sw-ORC-01', type: 'decision', data: { why: 'waiting for PRD-01' } });
+  assert.equal(p.tick(), '', 'only PRD-01 accepts the product');
   add({ actor: 'sw-PRD-01', type: 'accept', data: { milestone: 'm2' } });
   add({ actor: 'sw-ORC-01', type: 'decision', data: { why: 'saw the m2 ACCEPT' } });
   const st = path.join(p.cfg, 'swarm/supervise/sw.json'), back = (k) => { const j = JSON.parse(fs.readFileSync(st, 'utf8')); j[k] -= 301; fs.writeFileSync(st, JSON.stringify(j)); };

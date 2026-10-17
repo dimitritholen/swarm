@@ -322,7 +322,8 @@ run_state() {
     # Done: it has tasks, every one is complete, and an ACCEPT came after the last task was created and completed (a
     # milestone ACCEPT with the next milestone tasks done since closed the rowq run before its last acceptance).
     | [$ev | map(select(.task != null)) | group_by(.task)[] | any(.type == "task_complete")] as $tc
-    | ([$ev[] | select(.type == "accept" or .type == "reject")] | last) as $verdict
+    # PRD-01 owns the verdict: a QA end-to-end pass logged as accept (selq run) is not product acceptance.
+    | ([$ev[] | select((.type == "accept" or .type == "reject") and (.actor | test("-PRD-[0-9]+$")))] | last) as $verdict
     | ([$ev[] | select(.type == "task_create" or .type == "task_complete") | t] | max // 0) as $worked
     | { ended: any($ev[]; .type == "project_close" or .type == "stop"),
         closable: (($tc | length) > 0 and all($tc[]; .) and $verdict.type == "accept" and ($verdict | t) >= $worked),
