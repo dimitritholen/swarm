@@ -19,6 +19,10 @@ esac
 # otherwise steer ORC-01 or approve its own request in the user's name.
 case $2 in user_message|answer|permit)
   [ -z "${SWARM_SESSION:-}" ] || { echo "swarm-log: a $2 event is the user's; $SWARM_SESSION cannot write one" >&2; exit 2; } ;; esac
+# The task is one id (tasqx short id) or -: in the pickq run ORC-01 and a worker wrote "1688 179650c", which filed nine
+# events under a task that does not exist and broke swarm verify. A commit goes in the data.
+case $3 in (-|[A-Za-z0-9]*) case $3 in (*[!A-Za-z0-9_-]*) echo "swarm-log: the task is one id or -, not \"$3\": put a commit or a note in the JSON data, for example '{\"commit\":\"<sha>\"}'" >&2; exit 2 ;; esac ;;
+  (*) echo "swarm-log: the task is one id or -, not \"$3\"" >&2; exit 2 ;; esac
 # Events the dashboard builds state from must carry their key fields; refuse them otherwise, so the agent fixes the call.
 case $2 in
   task_create) need='.title or (.checks | length > 0)' ;;

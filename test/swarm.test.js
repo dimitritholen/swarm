@@ -1391,3 +1391,36 @@ test('swarm-hooks: a global npm install into a prefix of its own is not the mach
     assert.match(reason(c), /installs software for the whole machine/, c);
   }
 });
+
+test('swarm-log takes one task id or -, and swarm verify reports a malformed one instead of crashing', () => {
+  const dir = path.join(tmp(), 'mt'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true });
+  const logf = path.join(dir, '.swarm/events.jsonl');
+  const log = (task) => spawnSync(path.join(kit, 'bin/swarm-log'), ['mt-ORC-01', 'decision', task, 's', '{"why":"x"}'], { encoding: 'utf8', env: Object.assign({}, process.env, { SWARM_LOG: logf }) });
+  for (const t of ['1688', '-']) assert.equal(log(t).status, 0, t);
+  // The pickq run: the commit written into the task argument.
+  const r = log('1688 179650c'); assert.equal(r.status, 2); assert.match(r.stderr, /the task is one id or -, not "1688 179650c": put a commit or a note in the JSON data/);
+  assert.equal(log('#12').status, 2);
+  assert.equal(fs.readFileSync(logf, 'utf8').trim().split('\n').length, 2, 'nothing written for the bad ones');
+  const ev = (type, task) => JSON.stringify({ ts: '2026-10-16T08:00:00Z', actor: 'mt-ORC-01', type, task, summary: type, data: { to: 'mt-TST-01', title: 'T' } });
+  fs.writeFileSync(logf, [ev('project_start', null), ev('task_create', '7'), ev('test_assign', '7 179650c')].join('\n') + '\n');
+  const out = spawnSync('node', [path.join(kit, 'test/verify-run.js'), dir], { encoding: 'utf8' });
+  assert.equal(out.stderr, '', 'no crash');
+  assert.ok(JSON.parse(out.stdout).issues.includes('events with a malformed task id: "7 179650c"'));
+});
+
+test('merge gate: a clean rebase over a neighbouring change is still the reviewed change', () => {
+  const p = supervised('nb', [{ ts: iso(40), actor: 'nb-ORC-01', type: 'project_start', summary: 'go' }], { live: [{ name: 'nb-ORC-01', status: 'busy' }] });
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'tasqx'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const g = repo(p.dir);
+  fs.writeFileSync(path.join(p.dir, 'cli.js'), 'a\nb\nc\nd\ne\nf\n'); g.git('add', 'cli.js'); g.git('commit', '-qm', 'cli');
+  const add = (e) => fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify(Object.assign({ ts: iso(0), summary: e.type, data: {} }, e)) + '\n');
+  // #8 adds a line after c; meanwhile main changes b, one line above it: the rebased diff has other context lines.
+  g.git('checkout', '-qb', 'task/8'); const r8 = g.commit('cli.js', 'a\nb\nc\nC8\nd\ne\nf\n');
+  add({ actor: 'nb-QA-01', type: 'review_pass', task: '8', data: { commit: r8 } });
+  g.git('checkout', '-q', 'main'); g.commit('cli.js', 'a\nB\nc\nd\ne\nf\n');
+  g.git('checkout', '-q', 'task/8'); g.git('rebase', '-q', 'main'); const m8 = g.git('rev-parse', 'HEAD');
+  g.git('checkout', '-q', 'main'); g.git('merge', '-q', '--ff-only', 'task/8');
+  add({ actor: 'nb-DEV-01', type: 'merged', task: '8', data: { commit: m8 } });
+  assert.equal(p.tick(), 'complete nb #8');
+});

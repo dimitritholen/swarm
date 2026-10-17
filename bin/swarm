@@ -382,7 +382,9 @@ merge_gate() {
   b=$(git -C "$1" reflog show --format=%H main 2>/dev/null | awk -v c="$c" 'f { print; exit } $1 == c { f = 1 }')
   [ -n "$b" ] || b=$(git -C "$1" rev-parse -q --verify "$c^1" 2>/dev/null) || true
   [ -n "$b" ] || { echo "main's state before the merge of $3 is unknown"; return; }
-  pid() { git -C "$1" diff "$2" "$3" 2>/dev/null | git -C "$1" patch-id --stable 2>/dev/null | cut -d' ' -f1; }
+  # -U0: without context lines, a clean rebase over a neighbouring change keeps its patch id (pickq run: a rebased
+  # #1689, the same change, was gated).
+  pid() { git -C "$1" diff -U0 "$2" "$3" 2>/dev/null | git -C "$1" patch-id --stable 2>/dev/null | cut -d' ' -f1; }
   got=$(pid "$1" "$b" "$c") want=$(pid "$1" "$(git -C "$1" merge-base "$r" "$b" 2>/dev/null || echo "$r")" "$r")
   [ -n "$want" ] && [ "$got" = "$want" ] || echo "main took a different change in $3 than the reviewed commit $2"; }
 supervise_tick() {
