@@ -174,8 +174,26 @@ resources_json() {
     --argjson t "$(cat "$(throttle_file)" 2>/dev/null || echo '{"level":0,"actions":[]}')" --arg pr "$(profile)" \
     '$s + {profile: $pr, running: $run, budget: $b, heavy: {slots: $h, busy: $hb},
           throttle: {level: ($t.level // 0), actions: [($t.actions // [])[] | {kind, what: (.session // .slot)}]}}'; }
+# orc_fresh WHY TAIL: start ORC-01 as a fresh background session that takes over a run under way, with a digest of the
+# open work from the log. WHY says why it is fresh, TAIL ends its first message.
+orc_fresh() {
+  d=$(run_state "$prefix-ORC-01" .swarm/events.jsonl "$(agents_json)")
+  prepare_project
+  # shellcheck disable=SC2046 # worker_flags is meant to split into flags
+  exec claude --bg $(worker_flags ORC-01) -n "$prefix-ORC-01" --append-system-prompt "$(cat "$kit/prompts/ORC-01.md")
+<session_prefix>$prefix</session_prefix>" "You are a fresh ORC-01 session. The project is under way: $1, and you take over from tasqx and .swarm/events.jsonl, which hold everything. Follow <start>, then read the tail of the log. From the log:
+Open tasks:
+$(printf '%s\n' "$d" | jq -r '.open_tasks[-25:][] | "- " + .')
+Workers who owe you an answer:
+$(printf '%s\n' "$d" | jq -r 'if (.owes | length) == 0 then "- none" else .owes[] | "- " + . end')
+Open escalations:
+$(printf '%s\n' "$d" | jq -r 'if (.open | length) == 0 then "- none" else .open[] | "- \(.id): \(.q)" end')
+$2"; }
 refusal() {
-  # ORC-01 is never refused: a worker wakes it to deliver a reply, and a refused wake would lose that reply.
+  # A stopped project starts nothing, ORC-01 included: in the lenq run the guard started a fresh ORC-01 a second before
+  # swarm stop, and it ran on after the stop.
+  if [ -f .swarm/stopped ]; then echo "stopped by the user at $(head -1 .swarm/stopped): swarm restart starts it again"; return; fi
+  # ORC-01 is never refused otherwise: a worker wakes it to deliver a reply, and a refused wake would lose that reply.
   [ "$(role_of "$1")" != ORC ] || return 0
   if role_off "$(role_of "$1")"; then echo "$(role_of "$1") is switched off for this project (swarm roles): pick a role from swarm roster"; return; fi
   max=$(worker_budget)
@@ -798,6 +816,7 @@ start() {
   # One orchestrator per project: a second `swarm` in the same folder would start a rival ORC-01.
   if agents_json | jq -e --arg n "$prefix-ORC-01" '.[] | select(.name == $n)' >/dev/null; then
     echo "swarm: $prefix-ORC-01 is already running (claude agents lists it). Open it with: claude attach $prefix-ORC-01" >&2; exit 1; fi
+  [ ! -f .swarm/stopped ] || { echo "swarm: $prefix was stopped at $(head -1 .swarm/stopped): swarm restart continues the run" >&2; exit 1; }
   # The tasqx project carries the prefix. An archived one is an earlier run: tasqx cannot delete it, and a new swarm
   # would either revive its tasks and rulings or work under another name the dashboard does not read.
   if command -v tasqx >/dev/null && tasqx projects --all --json 2>/dev/null | jq -e --arg n "$prefix" '.. | objects | select(.name? == $n and .archived == true)' >/dev/null; then
@@ -855,7 +874,7 @@ case "${1:-start}" in
                  box_row Events .swarm/events.jsonl
                  [ -z "$loop" ] || box_row tasqx "project:$prefix · export every 15 s"
                  box_status "$c_ok" serving 'ctrl-c stops the server'
-                 # Serves .swarm/, the page's pause, resume, stop and answer buttons as POST /api/<action>, which runs
+                 # Serves .swarm/, the page's pause, resume, stop, restart and answer buttons as POST /api/<action>, which runs
                  # `swarm <action>` here, and this project's live sessions as GET /api/agents and its cost as GET /api/cost. Only the page itself may: every /api request must carry the header X-Swarm, which makes a browser
                  # ask permission first (CORS preflight) that this server never gives another site, and the Host check stops
                  # DNS rebinding. No access log (one line per 2 s poll).
@@ -883,7 +902,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.reply(200 if ok else 500, json.loads(out) if ok else {"out": out})
     def do_POST(self):
         act = self.path[len("/api/"):]
-        if act not in ("pause", "resume", "stop", "answer", "permit", "attach", "say") or not self.ours(): return self.send_error(403)
+        if act not in ("pause", "resume", "stop", "restart", "answer", "permit", "attach", "say") or not self.ours(): return self.send_error(403)
         args = [act]
         if act == "say":
             try: text = str(json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 8192)) or b"{}")["text"]).strip()
@@ -1084,19 +1103,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
                  # ORC-01 past orc-context-k starts fresh: same name, tasqx and the log as its memory, and a digest of
                  # the open work from the log, so a turn costs a fresh session's context again instead of all of it.
                  if [ "$(role_of "$2")" = ORC ] && [ "${ctx:-0}" -ge "$(orc_ctx_max)" ] && [ -f .swarm/events.jsonl ]; then
-                   d=$(run_state "$name" .swarm/events.jsonl "$(agents_json)")
                    "$kit/bin/swarm-log" swarm orc_fresh - "Started a fresh ORC-01: the last one carried $((ctx / 1000))k tokens of context" "{\"context\":$ctx}" || true
-                   prepare_project
-                   # shellcheck disable=SC2046 # worker_flags is meant to split into flags
-                   exec claude --bg $(worker_flags ORC-01) -n "$name" --append-system-prompt "$(cat "$kit/prompts/ORC-01.md")
-<session_prefix>$prefix</session_prefix>" "You are a fresh ORC-01 session. The project is under way: the ORC-01 before you ended with $((ctx / 1000))k tokens of context, and you take over from tasqx and .swarm/events.jsonl, which hold everything. Follow <start>, then read the tail of the log. From the log:
-Open tasks:
-$(printf '%s\n' "$d" | jq -r '.open_tasks[-25:][] | "- " + .')
-Workers who owe you an answer:
-$(printf '%s\n' "$d" | jq -r 'if (.owes | length) == 0 then "- none" else .owes[] | "- " + . end')
-Open escalations:
-$(printf '%s\n' "$d" | jq -r 'if (.open | length) == 0 then "- none" else .open[] | "- \(.id): \(.q)" end')
-The message that woke you:
+                   orc_fresh "the ORC-01 before you ended with $((ctx / 1000))k tokens of context" "The message that woke you:
 $3"
                  fi
                  [ -z "$ctx" ] || [ "$ctx" -lt 100000 ] || echo "swarm: $name carries $((ctx / 1000))k tokens of context, re-read every turn: for a new task, release it and hire it fresh" >&2
@@ -1115,9 +1123,40 @@ $3"
                  live=$row; [ -n "$row" ] || row=$(agents_all_json | jq -c --arg n "$name" '[.[] | select(.name == $n)] | sort_by(.startedAt) | last // empty')
                  [ -n "$row" ] || { echo "swarm: no session named $name" >&2; exit 1; }
                  echo "released $name: $(end_session "$row" "$live") processes ended" ;;
-  pause|resume|stop) # This project's whole swarm, ORC-01 included; the dashboard's buttons call these. pause freezes every
-                 # session and process (SIGSTOP) until resume, and the memory guard leaves it alone. stop ends them all, the
-                 # way release ends one worker. Each logs pause, resume or stop as the actor swarm.
+  stop)          # swarm stop: end this project's whole swarm until swarm restart. The door shuts first (.swarm/stopped, which
+                 # refuses every hire and wake, ORC-01 included, and out of the guard's registry); then every session ends, the
+                 # way release ends one worker, round after round until none is left: in the lenq run the guard had started a
+                 # fresh ORC-01 a second before, which a single pass over the list missed. Worktrees and branches stay.
+                 [ -d .swarm ] || { echo "swarm: no .swarm here: run it in the project folder" >&2; exit 1; }
+                 [ ! -f .swarm/stopped ] || { echo "swarm: $prefix is already stopped (at $(head -1 .swarm/stopped)): swarm restart starts it again" >&2; exit 1; }
+                 date -u +%Y-%m-%dT%H:%M:%SZ > .swarm/stopped; unregister_project "$prefix"
+                 hf=$(held_file) pf=$(paused_file); list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"
+                 # A session that starts this very moment (a wake already past its refusal) shows in claude agents a beat
+                 # later, so the list is read once more after a quiet pause before the swarm counts as stopped.
+                 ended=' ' quiet=0
+                 for _ in 1 2 3 4 5 6 7 8 9 10; do
+                   new=$(agents_json | jq -c --arg p "$prefix-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$")))' |
+                         while read -r row; do case $ended in (*" $(printf '%s\n' "$row" | jq -r .id) "*) ;; (*) printf '%s\n' "$row" ;; esac; done)
+                   if [ -z "$new" ]; then [ $quiet = 1 ] && break; quiet=1; sleep 2; continue; fi
+                   quiet=0
+                   while read -r row; do end_session "$row" 1 >/dev/null; ended="$ended$(printf '%s\n' "$row" | jq -r .id) "; done <<EOF
+$new
+EOF
+                 done
+                 n=$(echo $ended | wc -w | tr -d ' '); what="Stopped by you: $n session$([ "$n" = 1 ] || echo s) ended"
+                 "$kit/bin/swarm-log" swarm stop - "$what" "{\"free\":$(mem_free)}"
+                 echo "$prefix: $what" ;;
+  restart)       # swarm restart: continue a stopped run. Registered with the guard again, and ORC-01 starts fresh from tasqx and
+                 # the log with a digest of the open work; the worktrees of open tasks are where stop left them.
+                 [ -f .swarm/stopped ] || { echo "swarm: $prefix is not stopped: nothing to restart" >&2; exit 1; }
+                 at=$(head -1 .swarm/stopped); rm -f .swarm/stopped "$(dirname "$gcfg")/supervise/$prefix.json"
+                 register_project "$prefix" "$(pwd -P)"
+                 "$kit/bin/swarm-log" swarm restart - "Restarted by you: ORC-01 starts fresh" "{\"stopped\":\"$at\"}"
+                 ensure_guard
+                 orc_fresh "the user stopped this swarm at $at and restarted it now, so no session of it runs" "The user stopped this swarm at $at and restarted it now. Workers you had hired have ended: hire each open task's worker again with its brief (its worktree and branch are kept), and to brief an open task again, log reassign, not assign." ;;
+  pause|resume)  # This project's whole swarm, ORC-01 included; the dashboard's buttons call these. pause freezes every
+                 # session and process (SIGSTOP) until resume, and the memory guard leaves it alone. Each logs pause or resume
+                 # as the actor swarm.
                  rows=$(agents_json | jq -c --arg p "$prefix-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$")))')
                  [ -n "$rows" ] || { echo "swarm: no session of $prefix is running" >&2; exit 1; }
                  hf=$(held_file) pf=$(paused_file); mkdir -p "$(dirname "$hf")"
@@ -1125,8 +1164,6 @@ $3"
                    pause)  signal_swarm STOP "$prefix"; list_rm "$pf" "$prefix"; grep -qsx "$prefix" "$hf" || echo "$prefix" >> "$hf"; what='Paused by you' ;;
                    resume) why=$(over_budget); [ -z "$why" ] || { echo "swarm: not resumed, $why: raise it first with swarm budget USD" >&2; exit 1; }
                            signal_swarm CONT "$prefix"; list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; what='Resumed by you' ;;
-                   stop)   printf '%s\n' "$rows" | while read -r row; do end_session "$row" 1 >/dev/null; done
-                           list_rm "$hf" "$prefix"; list_rm "$pf" "$prefix"; unregister_project "$prefix"; n=$(printf '%s\n' "$rows" | grep -c .); what="Stopped by you: $n session$([ "$n" = 1 ] || echo s) ended" ;;
                  esac
                  "$kit/bin/swarm-log" swarm "$1" - "$what" "{\"free\":$(mem_free)}"
                  echo "$prefix: $what" ;;
@@ -1323,6 +1360,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | hire SESSION [options] \"<message>\" | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install [<owner>/<repo>[@ref] [--roles A,B] [--plugin NAME] [--yes] [--force]] | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | hire SESSION [options] \"<message>\" | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | restart | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install [<owner>/<repo>[@ref] [--roles A,B] [--plugin NAME] [--yes] [--force]] | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

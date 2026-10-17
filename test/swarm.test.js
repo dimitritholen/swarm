@@ -1620,3 +1620,46 @@ test('swarm install <repo> vets a plugin, adds it to the roles it suits, and ref
   const other = plugin('other', { '.claude-plugin/plugin.json': '{"name":"other-tool"}', LICENSE: 'MIT', 'commands/go.md': '---\ndescription: go\n---\n' });
   assert.match(install(other, '--roles', 'XYZ', '--yes').stderr, /XYZ is not a role/);
 });
+
+test('swarm stop is final: it shuts the door first, ends a session that starts meanwhile, and refuses a wake after', () => {
+  const p = supervised('st', [{ ts: iso(10), actor: 'st-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(9), actor: 'st-ORC-01', type: 'task_create', task: '4', summary: 'x', data: { title: 'Parser' } },
+    { ts: iso(8), actor: 'st-ORC-01', type: 'assign', task: '4', summary: 'x', data: { to: 'st-DEV-01' } }],
+    { live: [{ name: 'st-ORC-01', id: 'o1', sessionId: 'sid-st', status: 'idle', pid: 1 }, { name: 'st-DEV-01', id: 'd1', status: 'busy', pid: 2 }] });
+  const bin = p.e.PATH.split(':')[0];
+  // The lenq run: the guard started a fresh ORC-01 a second before swarm stop, which ended the three it had listed and
+  // missed the new one. Here the first claude stop brings up a new ORC-01, as that wake did.
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+printf '%s\\n' "$*" >> "${bin}/calls"
+[ "$1" = stop ] || exit 0
+if [ ! -f "${bin}/raced" ]; then touch "${bin}/raced"; jq -c '[.[] | select(.id != "'"$2"'")] + [{"name":"st-ORC-01","id":"o2","status":"busy","pid":3}]' "$SWARM_AGENTS" > "$SWARM_AGENTS.t"
+else jq -c '[.[] | select(.id != "'"$2"'")]' "$SWARM_AGENTS" > "$SWARM_AGENTS.t"; fi; mv "$SWARM_AGENTS.t" "$SWARM_AGENTS"
+`, { mode: 0o755 });
+  const sw = (...a) => run(a, { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'st' }) });
+  const r = sw('stop'); assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(p.e.SWARM_AGENTS, 'utf8')).length, 0, 'the late ORC-01 is ended too');
+  assert.match(p.calls(), /stop o2/);
+  assert.ok(fs.existsSync(path.join(p.dir, '.swarm/stopped'))); assert.equal(p.registry(), '');
+  assert.match(p.log().pop().summary, /Stopped by you: 3 sessions ended/);
+  assert.match(sw('wake', 'ORC-01', 'DONE #4').stderr, /stopped.*swarm restart/, 'the guard cannot wake it either');
+  assert.match(sw('worker-flags', 'DEV-01').stdout, /--refused-by-swarm/);
+  assert.equal(sw('stop').status, 1, 'already stopped');
+});
+
+test('swarm restart continues a stopped run: registered again, ORC-01 fresh with the open work, tasks re-briefed by reassign', () => {
+  const p = supervised('rs', [{ ts: iso(30), actor: 'rs-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(29), actor: 'rs-PLN-01', type: 'task_create', task: '4', summary: 'x', data: { title: 'Parser' } },
+    { ts: iso(28), actor: 'rs-ORC-01', type: 'assign', task: '4', summary: 'x', data: { to: 'rs-DEV-01' } },
+    { ts: iso(20), actor: 'swarm', type: 'stop', summary: 'Stopped by you: 2 sessions ended' }]);
+  fs.writeFileSync(path.join(p.dir, '.swarm/stopped'), iso(20) + '\n'); fs.writeFileSync(path.join(p.cfg, 'swarm/projects'), '');
+  const sw = (...a) => run(a, { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'rs' }) });
+  const r = sw('restart'); assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(path.join(p.dir, '.swarm/stopped'))); assert.match(p.registry(), /^rs\t/);
+  const call = p.calls();
+  assert.match(call, /--bg .* -n rs-ORC-01 /); assert.match(call, /You are a fresh ORC-01 session/);
+  assert.match(call, /The user stopped this swarm .* and restarted it now/); assert.match(call, /#4 Parser/); assert.match(call, /log reassign, not assign/);
+  assert.equal(p.log().pop().type, 'restart');
+  assert.equal(sw('restart').status, 1, 'not stopped: nothing to restart');
+  const D = (() => { const ctx = { globalThis: {} }; ctx.globalThis = ctx; require('vm').runInNewContext(fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8').split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0], ctx); return ctx.SwarmDerive; })();
+  assert.equal(D.derive(D.parseJsonl(fs.readFileSync(path.join(p.dir, '.swarm/events.jsonl'), 'utf8'))).project.stopped, null, 'the dashboard drops its Stopped banner');
+});

@@ -238,6 +238,10 @@ details>summary:hover{color:var(--accent)}
     <section aria-label="Swarm stopped" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--danger) 8%, var(--bg))">
       <span class="badge" style="color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); font-weight: 600">Stopped {{project.stoppedTime}}</span>
       <span style="font-size: 13.5px; font-weight: 500">{{project.stoppedSummary}}</span>
+      <template data-k="if" value="{{ctl.canRestart}}">
+        <button class="ghost" style="height: 32px; padding: 0 12px; border-radius: 9px; font-size: 13px; font-weight: 500" onClick="{{ctl.restart}}" disabled="{{ctl.busy}}" title="Continue the run: ORC-01 starts fresh from tasqx and the log">{{ctl.restartLabel}}</button>
+      </template>
+      <template data-k="if" value="{{ctl.hasError}}"><span role="alert" style="font-size: 12px; color: var(--danger)">{{ctl.error}}</span></template>
     </section>
   </template>
 
@@ -1121,6 +1125,7 @@ const Component = {
         case 'capacity': project.held = null; break;
         // The guard left a merged task to ORC-01: main took a different change than the one reviewed and tested.
         case 'gate': if (t && t.lane !== 'done') { t.sub = 'regate'; t.gateWhy = d.why || e.summary; } break;
+        case 'restart': project.stopped = null; break;
         case 'stop': project.stopped = { ts: e.ts, summary: e.summary }; project.paused = null;
           Object.values(agents).forEach((a) => { if (a.id !== 'ORC-01') Object.assign(a, { status: 'released', task: null, released: e.ts, pending: null }); }); break;
         case 'decision':
@@ -1871,7 +1876,7 @@ class Component extends DCLogic {
       themeLabel: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
       toggleTheme: () => { const next = theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('swarm-theme', next); } catch (e) {} this.setState({ theme: next }); },
       project: project, phases: phases,
-      // Pause, resume and stop the whole swarm through `swarm dashboard` (POST api/<action>, which runs `swarm <action>`).
+      // Pause, resume, stop and restart the whole swarm through `swarm dashboard` (POST api/<action>, which runs `swarm <action>`).
       // Stop asks for a second click within 4 s instead of a dialog. The banner follows from the logged event.
       ctl: (() => {
         const act = (a) => async () => {
@@ -1888,6 +1893,8 @@ class Component extends DCLogic {
           show: location.protocol !== 'file:' && !!M.events.length && !P.closed && !P.stopped,
           paused: !!P.paused, running: !P.paused, busy: !!s.ctlBusy,
           pause: act('pause'), resume: act('resume'), stop: act('stop'),
+          canRestart: location.protocol !== 'file:' && !!P.stopped && !P.closed, restart: act('restart'),
+          restartLabel: s.ctlBusy === 'restart' ? 'Restarting…' : 'Restart',
           pauseLabel: s.ctlBusy === 'pause' ? 'Pausing the swarm…' : 'Pause the swarm', resumeLabel: s.ctlBusy === 'resume' ? 'Resuming the swarm…' : 'Resume the swarm',
           stopLabel: s.ctlBusy === 'stop' ? 'Stopping the swarm…' : (s.confirmStop ? 'Click again to stop the swarm' : 'Stop the swarm'),
           stopText: s.ctlBusy === 'stop' ? 'Stopping…' : 'Stop?',
