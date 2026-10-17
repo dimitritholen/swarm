@@ -12,7 +12,10 @@ const swarm = path.join(kit, 'bin/swarm');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-test-'));
 // A large machine by default, so a test never depends on this one's memory; the budget test sets its own.
-const env = (cfg, extra) => Object.assign({}, process.env, { XDG_CONFIG_HOME: cfg, NO_COLOR: '1', SWARM_HW: '64 16', SWARM_NO_GUARD: '1' }, extra);
+// Never the real claude: a test that reaches it unawares (an unknown subcommand falls through to swarm start) would
+// start a real session. A test that needs claude puts its own fake first on PATH.
+const noClaude = tmp(); fs.writeFileSync(path.join(noClaude, 'claude'), '#!/bin/sh\necho "the real claude was called in a test: $*" >&2\nexit 97\n', { mode: 0o755 });
+const env = (cfg, extra) => Object.assign({}, process.env, { XDG_CONFIG_HOME: cfg, NO_COLOR: '1', SWARM_HW: '64 16', SWARM_NO_GUARD: '1', PATH: noClaude + ':' + process.env.PATH }, extra);
 const run = (args, opts) => spawnSync(swarm, args, Object.assign({ encoding: 'utf8' }, opts));
 const state = (pid) => execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()[0];
 
