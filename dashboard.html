@@ -1143,7 +1143,8 @@ const Component = {
         }
         case 'blocked': if (!t) break; t.ruling = { ts: e.ts, by: shortId(e.actor), summary: e.summary, data: d }; t.sub = 'needs_ruling'; Object.assign(actor, { status: 'blocked', task: t.id }); break;
         case 'stall': if (t) t.stalled = { ts: e.ts, summary: e.summary, worker: shortId(d.worker || '') }; break;
-        case 'review_assign': t.reviewer = shortId(d.to); t.lane = 'review'; t.sub = 'awaiting_review'; if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: t.id }); break;
+        // An end-to-end review or test of a milestone names no task: its worker shows as assigned, no lane moves.
+        case 'review_assign': if (!t) { if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: null }); break; } t.reviewer = shortId(d.to); t.lane = 'review'; t.sub = 'awaiting_review'; if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: t.id }); break;
         case 'review_pass': case 'review_fail': case 'test_pass': case 'test_fail': {
           if (!t) break;
           Object.assign(t.checkState, d.checks || {});
@@ -1156,9 +1157,9 @@ const Component = {
           else { t.lane = 'doing'; t.sub = 'rework'; if (e.type === 'review_fail') t.reviewFails++; else t.testFails++; }
           break;
         }
-        case 'test_assign': t.tester = shortId(d.to); t.lane = 'test'; t.sub = 'awaiting_tester'; if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: t.id }); break;
+        case 'test_assign': if (!t) { if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: null }); break; } t.tester = shortId(d.to); t.lane = 'test'; t.sub = 'awaiting_tester'; if (d.to) Object.assign(agent(d.to, e.ts), { status: 'assigned', task: t.id }); break;
         case 'merged': if (t && t.lane === 'done') { t.mergedCommit = t.mergedCommit || (/^[0-9a-f]{7,40}$/.test(d.commit || '') ? d.commit : null); Object.assign(actor, { status: 'idle', task: null }); break; } if (t) { t.mergedCommit = (/^[0-9a-f]{7,40}$/.test(d.commit || '') ? d.commit : null) || t.commit; t.lane = 'test'; t.sub = 'merged'; } Object.assign(actor, { status: 'idle', task: null }); break;
-        case 'task_complete': t.lane = 'done'; t.sub = 'done'; t.commit = t.mergedCommit || (/^[0-9a-f]{7,40}$/.test(d.commit || '') ? d.commit : null) || t.commit; if (d.reviewer && !t.reviewer) t.reviewer = shortId(d.reviewer); break;
+        case 'task_complete': if (!t) break; t.lane = 'done'; t.sub = 'done'; t.commit = t.mergedCommit || (/^[0-9a-f]{7,40}$/.test(d.commit || '') ? d.commit : null) || t.commit; if (d.reviewer && !t.reviewer) t.reviewer = shortId(d.reviewer); break;
         default: break; // message and unknown types: activity only
       }
     }

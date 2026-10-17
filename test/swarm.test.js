@@ -1424,3 +1424,16 @@ test('merge gate: a clean rebase over a neighbouring change is still the reviewe
   add({ actor: 'nb-DEV-01', type: 'merged', task: '8', data: { commit: m8 } });
   assert.equal(p.tick(), 'complete nb #8');
 });
+
+test('swarm verify and the dashboard take a milestone review or test that names no task', () => {
+  const dir = path.join(tmp(), 'mr'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true });
+  const ev = (actor, type, task, data) => JSON.stringify({ ts: '2026-10-17T05:03:43Z', actor, type, task, summary: type, data: data || {} });
+  // The cutq run: ORC-01 sent the end-to-end run of main to QA-01 with no task, and verify crashed on it.
+  fs.writeFileSync(path.join(dir, '.swarm/events.jsonl'), [ev('mr-ORC-01', 'project_start', null), ev('mr-ORC-01', 'review_assign', null, { to: 'mr-QA-01' }),
+    ev('mr-QA-01', 'review_pass', null), ev('mr-ORC-01', 'test_assign', null, { to: 'mr-TST-01' }), ev('mr-ORC-01', 'task_complete', null)].join('\n') + '\n');
+  const out = spawnSync('node', [path.join(kit, 'test/verify-run.js'), dir], { encoding: 'utf8' });
+  assert.equal(out.stderr, '', 'no crash');
+  const r = JSON.parse(out.stdout);
+  assert.ok(r.agents.includes('QA-01:assigned') || r.agents.some((a) => a.startsWith('QA-01')), r.agents.join(' '));
+  assert.deepEqual(r.lanes, {}, 'no task lane moves');
+});
