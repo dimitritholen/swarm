@@ -1465,3 +1465,31 @@ test('a hire held for lack of room logs one hold, which does not wake ORC-01', (
   const watch = fs.readFileSync(path.join(kit, 'plugins/swarm-hooks/hooks/event.sh'), 'utf8');
   assert.doesNotMatch(watch.match(/IN\("reply"[^)]*\)/)[0], /"hold"/, 'not news for ORC-01');
 });
+
+test('release and close clear a session\'s job scratch folder, and close removes merged worktrees and branches only', () => {
+  const p = supervised('gc', [{ ts: iso(30), actor: 'gc-ORC-01', type: 'project_start', summary: 'go' }],
+    { live: [{ name: 'gc-DEV-01', id: 'j1', status: 'idle' }] });
+  const home = p.e.HOME, job = (id) => path.join(home, '.claude/jobs', id);
+  for (const id of ['j1', 'j2', 'j3']) { fs.mkdirSync(path.join(job(id), 'tmp/build'), { recursive: true }); fs.writeFileSync(path.join(job(id), 'state.json'), '{}'); }
+  // The swarmtray run: every review and test left a 2 GB Tauri build in the worker's tmp, 30 GB in all.
+  const rel = run(['release', 'DEV-01'], { cwd: p.dir, env: Object.assign({}, p.e, { SWARM_PREFIX: 'gc' }) });
+  assert.match(rel.stdout, /released gc-DEV-01/, rel.stderr);
+  assert.ok(!fs.existsSync(path.join(job('j1'), 'tmp')), 'released: its tmp is gone');
+  assert.ok(fs.existsSync(path.join(job('j1'), 'state.json')), 'the session record stays');
+  // Close: a worker that ended by itself (never released) loses its tmp too; another project's session keeps its own.
+  fs.writeFileSync(p.e.SWARM_AGENTS_ALL, JSON.stringify([{ name: 'gc-ORC-01', id: 'o1', sessionId: 's', startedAt: 1 },
+    { name: 'gc-QA-01', id: 'j2', startedAt: 2 }, { name: 'other-QA-01', id: 'j3', startedAt: 3 }, { name: 'gc-TST-01', id: '../j3', startedAt: 4 }]));
+  fs.writeFileSync(p.e.SWARM_AGENTS, '[]');
+  const r = repo(p.dir);
+  r.git('branch', 'task/1'); r.git('worktree', 'add', '-q', path.join(p.dir, '.wt1'), 'task/1');
+  r.git('checkout', '-q', '-b', 'task/2'); r.commit('two.txt', 'unmerged work'); r.git('checkout', '-q', 'main');
+  fs.appendFileSync(path.join(p.dir, '.swarm/events.jsonl'), JSON.stringify({ ts: iso(0), actor: 'gc-ORC-01', type: 'project_close', task: null, summary: 'done', data: {} }) + '\n');
+  p.tick();
+  assert.ok(!fs.existsSync(path.join(job('j2'), 'tmp')), 'ended worker cleared at close');
+  assert.ok(fs.existsSync(path.join(job('j3'), 'tmp')), 'another project, and a malformed id, are left alone');
+  assert.ok(!fs.existsSync(path.join(p.dir, '.wt1')), 'merged worktree removed');
+  assert.deepEqual(r.git('branch', '--format=%(refname:short)').split('\n').sort(), ['main', 'task/2'], 'merged branch gone, unmerged work kept');
+  assert.equal(p.log().slice(-1)[0].type, 'project_close', 'nothing logged after the close');
+  const v = JSON.parse(spawnSync('node', [path.join(kit, 'test/verify-run.js'), p.dir], { encoding: 'utf8' }).stdout);
+  assert.ok(v.issues.includes('left after the close: 1 task branches (task/2), 0 extra worktrees'), v.issues.join('; '));
+});

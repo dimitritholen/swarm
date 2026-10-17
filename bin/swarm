@@ -276,6 +276,9 @@ guard_tick() {
 # End one session (a row of claude agents --json; LIVE non-empty when it runs) and every process it runs or left
 # running. The set is taken before the stop, because the stop reparents the children to launchd, where only the
 # environment marker still finds them. Paused processes are continued first: a stopped process cannot act on TERM.
+# A session's scratch folder, ~/.claude/jobs/<id>/tmp: its checkouts and builds (2 GB a review in the swarmtray run).
+# Removed when the session ends; its state.json and transcript stay, for swarm cost and swarm verify.
+drop_tmp() { case $1 in ''|.*|*/*) return 0;; esac; rm -rf -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs/$1/tmp"; }
 end_session() {
   pid=$(printf '%s\n' "$1" | jq -r '.pid // empty') sid=$(printf '%s\n' "$1" | jq -r '.sessionId // empty')
   procs=$(session_procs "$pid" "$sid")
@@ -285,7 +288,18 @@ end_session() {
   for q in $procs; do kill -TERM "$q" 2>/dev/null || true; done
   i=0 left=''; while [ $i -lt 10 ]; do left=$(for q in $procs; do ! kill -0 "$q" 2>/dev/null || echo "$q"; done); [ -n "$left" ] || break; sleep 0.5; i=$((i + 1)); done
   for q in $left; do kill -KILL "$q" 2>/dev/null || true; done
+  drop_tmp "$(printf '%s\n' "$1" | jq -r '.id // empty')"
   printf '%s\n' "$procs" | grep -c . || true; }
+# After the close: every session the project ever ran loses its scratch folder, also one that ended by itself and was
+# never released; and the worktrees and task/* branches already merged into main go. Unmerged work stays, for you.
+sweep_project() {
+  for id in $(agents_all_json | jq -r --arg p "$1-" '.[] | select((.name // "") | startswith($p)) | .id // empty'); do drop_tmp "$id"; done
+  git -C "$2" rev-parse --verify -q main >/dev/null 2>&1 || return 0
+  git -C "$2" worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} /^branch refs\/heads\/task\//{print w}' | while IFS= read -r w; do
+    b=$(git -C "$w" rev-parse HEAD 2>/dev/null) && git -C "$2" merge-base --is-ancestor "$b" main && git -C "$2" worktree remove --force "$w" 2>/dev/null || true
+  done
+  git -C "$2" worktree prune
+  git -C "$2" branch --merged main --format='%(refname:short)' | grep '^task/' | while IFS= read -r b; do git -C "$2" branch -q -d "$b" 2>/dev/null || true; done; }
 # Supervision. ORC-01 is a background session that ends ~2 minutes after its last reply, and only a worker with a
 # reply wakes it. The guard covers the rest: every open project is in the registry (prefix<TAB>folder, written by
 # start), and each tick it wakes an ended ORC-01 when the log holds something it has not seen (a reply, a verdict,
@@ -414,7 +428,7 @@ supervise_tick() {
       done <<ROWS
 $(printf '%s\n' "$agents" | jq -c --arg p "$p-" '.[] | select((.name // "") | startswith($p) and (.[($p | length):] | test("^[A-Z][A-Z0-9]*-[0-9]+$")))')
 ROWS
-      [ "$orc_busy" = 1 ] || { done_list="$done_list $p"; rm -f "$st"; }; continue
+      [ "$orc_busy" = 1 ] || { done_list="$done_list $p"; rm -f "$st"; sweep_project "$p" "$dir"; }; continue
     fi
     # Every escalation, and every session that waits on a person (a dialog, logged by plugins/swarm-hooks), once, as a
     # notification.

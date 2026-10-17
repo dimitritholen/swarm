@@ -70,6 +70,12 @@ for (const t of Object.values(m.tasks)) {
   }
   for (const a of t.artifacts) if (!fs.existsSync(path.join(dir, '.swarm', a.path))) bad(`#${t.id} artifact missing on disk: ${a.path}`);
 }
+// A closed project leaves nothing behind: the guard removes merged worktrees and branches, so any left hold unmerged work.
+if (m.project.closed && git('rev-parse --verify -q main')) {
+  const left = (git("branch --format='%(refname:short)'") || '').split('\n').filter((b) => b.startsWith('task/'));
+  const wts = (git('worktree list --porcelain') || '').split('\n').filter((l) => l.startsWith('worktree ')).length - 1;
+  left.length || wts > 0 ? bad(`left after the close: ${left.length} task branches (${left.join(' ')}), ${Math.max(wts, 0)} extra worktrees`) : good('no task branch or worktree left after the close');
+}
 // A check that names no spec section, known-answer example or ruling drifts from the spec (a note, not an issue).
 const unsourced = tqTasks.flatMap((t) => (t.checks || []).map((c) => [t.short_id, c.body || c.text || String(c)])).filter(([, b]) => !/\((SPEC|spec|§|K\d|DoD|ruling)[^)]*\)\s*$/.test(b.trim()));
 if (unsourced.length) notes.push(`${unsourced.length} checks name no spec section, known-answer example or ruling: ` + [...new Set(unsourced.map(([i]) => '#' + i))].join(' '));
