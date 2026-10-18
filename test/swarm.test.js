@@ -1785,3 +1785,31 @@ test('swarm restart continues a stopped run: registered again, ORC-01 fresh with
   const D = (() => { const ctx = { globalThis: {} }; ctx.globalThis = ctx; require('vm').runInNewContext(fs.readFileSync(path.join(kit, 'dashboard.html'), 'utf8').split('<script>').find((s) => s.includes('swarm-derive.js')).split('</script>')[0], ctx); return ctx.SwarmDerive; })();
   assert.equal(D.derive(D.parseJsonl(fs.readFileSync(path.join(p.dir, '.swarm/events.jsonl'), 'utf8'))).project.stopped, null, 'the dashboard drops its Stopped banner');
 });
+
+test('swarm lessons <id>: at most 3, by keyword, from the title and the first paragraph of the first annotation; silent without the CLI', () => {
+  const dir = tmp(), bin = tmp();
+  fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh\ncat <<'J'\n${JSON.stringify({ title: 'Build table output', annotations: [{ body: 'Widest column per row.\n\nNot this part.' }, { body: 'later note' }] })}\nJ\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'lessons'), '#!/bin/sh\nprintf "%s|" "$LESSONS_TASQX" "$@"\n', { mode: 0o755 });
+  const base = noClaude + ':/usr/bin:/bin';
+  const r = run(['lessons', '7'], { cwd: dir, env: env(tmp(), { PATH: bin + ':' + base }) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'none|search|Build table output. Widest column per row.|--limit|3|');
+  fs.unlinkSync(path.join(bin, 'lessons'));
+  const none = run(['lessons', '7'], { cwd: dir, env: env(tmp(), { PATH: bin + ':' + base }) });
+  assert.equal(none.status, 0, none.stderr); assert.equal(none.stdout, '', 'no lessons CLI: nothing, and no error');
+  assert.equal(run(['lessons'], { cwd: dir, env: env(tmp()) }).status, 1);
+});
+
+test('swarm findings: blocker and major review/test findings and reject gaps, one line each, deduplicated', () => {
+  const dir = tmp(); fs.mkdirSync(path.join(dir, '.swarm'));
+  const ev = [
+    { type: 'review_fail', task: '3', data: { findings: [{ severity: 'blocker', issue: 'Math.max spread overflows' }, { severity: 'minor', issue: 'naming' }, { severity: 'major', summary: 'EPIPE on | head' }] } },
+    { type: 'review_fail', task: '3', data: { findings: [{ severity: 'major', summary: 'EPIPE on | head' }] } },
+    { type: 'test_fail', task: '4', data: { findings: ['empty field lost'] } },
+    { type: 'reject', data: { milestone: 'm1', gaps: ['G1 README example fails from the root', 'G2'] } },
+    { type: 'review_pass', task: '5', data: { findings: [{ severity: 'major', issue: 'not a fail' }] } }];
+  fs.writeFileSync(path.join(dir, '.swarm/events.jsonl'), ev.map((e) => JSON.stringify(e)).join('\n') + '\nnot json\n');
+  const r = run(['findings'], { cwd: dir, env: env(tmp()) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['#3 blocker: Math.max spread overflows', '#3 major: EPIPE on | head', '#4 -: empty field lost', 'reject: G1 README example fails from the root']);
+});

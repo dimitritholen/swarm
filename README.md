@@ -35,6 +35,7 @@ Everything that happens is appended to a replay log, and a live dashboard shows 
 - `jq` and `python3`. Both ship with macOS.
 - `node` and `npx`, for the MCP servers the workers get (Context7, and Playwright for the roles that need it)
 - `~/.local/bin` on your PATH
+- Optional: the **lessons** CLI ([claude-lessons](https://github.com/dimitritholen/claude-lessons), private). With it, workers get up to 3 traps that earlier projects' reviews caught (`swarm lessons`), and ORC-01 files this run's new ones at close. Without it the swarm runs as before.
 - For computer use (UXD, VIS, FED, MOB, QA, TST, A11): macOS and a Pro or Max plan. For MOB: Xcode, and the Android SDK if the app targets Android.
 
 ## Install
@@ -130,6 +131,8 @@ In nodeterm, add a **Browser** node and point it at that URL.
 | `swarm dashboard [port]` | Serves the live dashboard for this folder, on the first free port from 8765 up unless you give one. Its Pause, Resume and Stop buttons control this project's swarm; only the page itself can use them (a required header and a localhost check keep other sites out). |
 | `swarm prefix` | Prints this folder's session prefix |
 | `swarm branch` | Prints the branch the swarm builds on: `swarm/<prefix>` when it was started on main, master, develop or trunk, else the branch it was started on (recorded in `.swarm/branch`) |
+| `swarm lessons <task-id>` | Up to 3 lessons from earlier projects that match the task's title and description, for this repo's stack (the lessons CLI, by keyword). Workers read them after the brief: builders avoid the traps, reviewers and testers check for them. Prints nothing without the CLI or a match. |
+| `swarm findings` | This run's blocker and major review and test findings and PRD-01's rejected gaps, one line each: what ORC-01 distils into lessons at close |
 | `swarm roster` | Prints the roster, without the roles switched off for this project |
 | `swarm roles [on\|off ROLE... \| preset small\|all] [--global]` | Shows or switches which roles this project (or, with `--global`, every project) may hire. A switched-off role is left out of `swarm roster` and its hire is refused. PLN, QA and TST, and the last builder, stay on. `small` keeps PRD, PLN, ARC, DEV, FED, REV, QA and TST. |
 | `swarm plugins [ROLE]` / `swarm plugins add\|rm ROLE\|shared ENTRY` | Shows each role's plugins, or adds or removes one for this project (`.swarm/manifest`). For every project, edit `plugins/manifest`. An entry is a folder in `plugins/`, a marketplace id, `playwright` or `computer-use`. |

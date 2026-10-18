@@ -964,6 +964,25 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 ' "$port" "$kit/bin/swarm" 2>/dev/null ;;
   prefix)        echo "$prefix" ;;
   branch)        int_branch "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||')" ;;
+  lessons)       # swarm lessons <task-id>: at most 3 lessons from earlier projects (the lessons CLI, ~/.lessons) that match the
+                 # task's title and the first paragraph of its first annotation: the builder's warnings, the reviewer's and
+                 # tester's checklist. By keyword: on 7 past tasks tasqx's meaning search found the trap a review later caught
+                 # in none, keywords in 6. Run from the project root, the CLI leaves out lessons tagged for another stack.
+                 # Prints nothing without the CLI or a match, so a machine without it runs as before.
+                 [ -n "${2:-}" ] || { echo "usage: swarm lessons <task-id>" >&2; exit 1; }
+                 command -v lessons >/dev/null 2>&1 || exit 0
+                 q=$(tasqx show "$2" --json 2>/dev/null | jq -r '"\(.title). \([.annotations[]?.body][0] // "" | split("\n\n")[0])"' 2>/dev/null) || q=''
+                 [ -z "$q" ] || LESSONS_TASQX=none lessons search "$q" --limit 3 || true ;;
+  findings)      # swarm findings: this run's blocker and major review and test findings and PRD-01's rejected gaps, one line
+                 # each, for ORC-01 to distil into lessons at close without reading the whole log.
+                 [ -f .swarm/events.jsonl ] || exit 0
+                 jq -rR 'fromjson? // empty
+                   | if .type == "review_fail" or .type == "test_fail" then .task as $t | .data.findings[]?
+                       | (if type == "object" then . else {text: tostring} end)
+                       | select((.severity // "major") | test("blocker|major|high|critical"; "i"))
+                       | "#\($t // "-") \(.severity // "-"): \(.issue // .summary // .text // tostring)"
+                     elif .type == "reject" then .data.gaps[]? | tostring | select(test("^G[0-9]+$") | not) | "reject: \(.)"
+                     else empty end | .[0:240]' .swarm/events.jsonl | awk '!seen[$0]++' ;;
   roster)        # Only the roles this project has on: a switched-off role cannot be hired, so ORC-01 and PLN-01 never see it.
                  off=$(cfg_get roles-off)
                  awk -v off=" $off " -F'|' "$roster_row"'if (index(off, " " c " ")) next } 1' "$kit/prompts/roster.md"
@@ -1411,6 +1430,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | branch | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | hire SESSION [options] \"<message>\" | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | restart | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install [<owner>/<repo>[@ref] [--roles A,B] [--plugin NAME] [--yes] [--force]] | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | branch | lessons TASK-ID | findings | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | hire SESSION [options] \"<message>\" | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | restart | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install [<owner>/<repo>[@ref] [--roles A,B] [--plugin NAME] [--yes] [--force]] | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac
