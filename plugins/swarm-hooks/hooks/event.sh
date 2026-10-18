@@ -76,6 +76,10 @@ case $event in
         cmd=$(printf '%s' "$in" | jq -r '.tool_input.command // ""') s='(^|[;&|(`[:space:]])'
         ! printf '%s' "$cmd" | grep -qE "${s}git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+push([[:space:]]|\$)" || deny "git push is outward-facing"
         ! printf '%s' "$cmd" | grep -qE "${s}sudo[[:space:]]" || deny "sudo is not for a swarm session"
+        # A search of the whole disk or home folder: in the qixq run TST-01's find / ran out the 10-minute timeout of the heavy
+        # slot its npm test put the command in, and the run stood still meanwhile.
+        ! code_of "$cmd" | grep -qE "${s}find[[:space:]]+(/|~/?|\\\$HOME/?)([[:space:]]|\$)" ||
+          deny "find / or find ~ searches the whole disk for minutes: search the project, your worktree or \$CLAUDE_JOB_DIR"
         # What needs the user's own consent (a system setting, software installed for the whole machine) is not refused
         # and not asked in chat: Claude Code is told to ask, so the request reaches the dashboard's Approve and Deny
         # (PermissionRequest below), and an approval is the permission system's, which no message can forge.

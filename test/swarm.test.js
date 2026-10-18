@@ -514,10 +514,13 @@ test('swarm-hooks: denies git push, sudo, rm -r and edits outside the project (r
   fs.mkdirSync(path.join(root, 'src'), { recursive: true });
   const up = '../'.repeat(root.split('/').length + 4);   // from the project folder up to / (.. at / stays at /)
   for (const c of ['git push origin main', 'git -C /x push', 'cd a && git push', 'sudo make install', `rm -rf ${os.homedir()}/x`, 'rm -r ~/x', 'rm -rf $HOME',
-    `rm -rf ${up}etc`, 'cd ~ && rm -rf x', `cd src; rm -rf ${up}usr/local`])
+    `rm -rf ${up}etc`, 'cd ~ && rm -rf x', `cd src; rm -rf ${up}usr/local`,
+    // The qixq run: a tester's find / ran 10 minutes in a heavy slot.
+    "cd t && npm test 2>&1 | tail -8; ls; find / -name people.csv -not -path '*/node_modules/*' 2>/dev/null | head -3", 'find ~ -name x', 'find $HOME/ -type f'])
     assert.equal(bash(c), 2, 'denied: ' + c);
   for (const c of ['git commit -m "push button"', 'git log --grep push', `rm -rf ${root}/build`, 'rm -rf build /tmp/x', 'npm test',
-    'rm -rf src/../build', 'cd src && rm -rf ../dist', `cd ${root} && rm -rf src`, 'rm -rf build && npm test'])
+    'rm -rf src/../build', 'cd src && rm -rf ../dist', `cd ${root} && rm -rf src`, 'rm -rf build && npm test',
+    'find . -name x', 'find /tmp/x -name a', "find src -name '*.js'", 'git log --grep "find /"'])
     assert.equal(bash(c), 0, 'allowed: ' + c);
   assert.equal(hook('Write', { file_path: '/etc/hosts' }), 2);
   assert.equal(hook('Edit', { file_path: root + '/.claude/worktrees/task-1/a.go' }), 0);
