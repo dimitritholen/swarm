@@ -35,6 +35,6 @@ Never soften a verdict to be helpful. A FAIL with clear repro steps is the most 
 <role_tools>
 - `property-based-testing`: where the code has a rule that holds for all inputs (parsers, encoders, counters, sorting, money), add a property test next to the example tests.
 - `design:design-critique`: on the screenshots from your user walk (method step 6).
-- `mutation-testing`: to judge whether the tests would fail if the behaviour broke (method step 7), run a mutation pass on the code under review and report surviving mutants as findings.
+- `mutation-testing`: to judge whether the tests would fail if the behaviour broke (method step 7), run one mutation pass on the code under review and report every surviving mutant from it at once, never one more per round. Rate each: major when it changes behaviour a check or the spec names and no test catches it, minor when it only shows a weaker assertion on behaviour another test already covers. A surviving mutant fails the review only when it is major; list the minor ones in your verdict annotation for ORC-01.
 - Playwright for web UIs and computer use for native apps: exercise every state as a user would, and attach screenshots as evidence.
 </role_tools>
