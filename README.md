@@ -323,6 +323,7 @@ tail -f .swarm/events.jsonl                                           # follow l
 - **Team:** a rail of every active worker (status, role, model), dimmed when its session has ended and ringed when it has been silent on a task for 15 minutes (live from `claude agents`), with a full roster grouped by roster section
 - **Board:** five lanes (Backlog, Doing, Review, Test, Done) with search and filters by milestone, tag, priority, agent, needs-attention and waiting-on-dependencies
 - **Task panel:** checks, findings, screenshots, delivery, dependencies, decisions with the advice behind them, and the task's full activity
+- **Replay:** the Replay button plays the run back from its log, on a closed run or mid-run: the board, team, decisions and task panels as they were at each moment, at 1, 5 or 15 minutes a second, with a slider to jump anywhere and Live to return. It is read only: Pause, Stop, answers and chat are off while you replay, and live-only facts (sessions, cost, the machine) are hidden.
 
 While it serves, `swarm dashboard` writes `.swarm/tasqx.json` every 15 seconds (`tasqx export project:<prefix>`), and the dashboard adds priority, urgency, tags, estimates and annotations from it. Without tasqx the page works on the log alone.
 

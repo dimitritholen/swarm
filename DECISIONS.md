@@ -19,5 +19,6 @@ Choices made while building `dashboard.html` from `swarm-dashboard-handoff/`, wh
 15. **A completed task stays Done.** A late or duplicate verdict, a `merged`, or an acceptance run's `task_start` after `task_complete` is recorded (checks, findings, activity) but does not move the task back. Only a new `assign`/`reassign` reopens it. Found when PRD-01 logged its m1 acceptance as `review_pass` on merged #1358 and the card jumped from Done to Test.
 16. **Hires and releases of non-session names stay in the activity only.** ORC-01 once released "tipcalc-ORC-01 (dup 49dae7d4)", which would have become a phantom agent.
 17. **"tier:" instead of "↑".** The log says that a hire departed from the roster's model, not in which direction, so the roster no longer draws an up-arrow for a hire that moved down.
+18. **Replay re-derives, it does not snapshot.** A replay feeds `SwarmDerive.derive` the events up to the moment shown (`SwarmDerive.until`), so it needs no new log fields and shows what the live page showed then. The tasqx export is the current one, so titles and tags are today's; lanes, checks and verdicts come from the log as they were. The page's "now" becomes the replay moment, so silence rings and ask timeouts read as they did.
 
 Skipped from the spec: the 150 ms fade for a card that changes lane (optional in the spec).

@@ -140,6 +140,9 @@ details>summary:hover{color:var(--accent)}
       </span>
       <span style="width: 1px; height: 14px; background: var(--line)"></span>
       <span class="nw" style="font-family: var(--mono)">{{eventTotal}} events</span>
+      <template data-k="if" value="{{rp.can}}">
+        <button class="ghost" onClick="{{rp.start}}" title="Play this run back from its log" style="border: 1px solid var(--line-strong); height: 28px; padding: 0 10px; border-radius: 7px; font-size: 12.5px">Replay</button>
+      </template>
       <template data-k="if" value="{{hasRes}}">
         <span style="width: 1px; height: 14px; background: var(--line)"></span>
         <span class="nw" role="status" title="{{resTitle}}" style="display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); color: {{resColor}}"><span class="{{resCls}}" style="width: 7px; height: 7px; border-radius: 50%; background: {{resColor}}"></span>{{resText}}</span>
@@ -221,6 +224,22 @@ details>summary:hover{color:var(--accent)}
     <section aria-label="Swarm paused" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warn) 9%, var(--bg))">
       <span class="badge" style="color: var(--warn); background: color-mix(in srgb, var(--warn) 15%, transparent); font-weight: 600">Paused {{project.pausedTime}}</span>
       <span style="font-size: 13.5px; font-weight: 500">{{project.pausedSummary}}</span>
+    </section>
+  </template>
+
+  <!-- ===== Replay bar: the run as it was at a moment of its log; nothing here acts on the swarm ===== -->
+  <template data-k="if" value="{{rp.on}}">
+    <section aria-label="Replay" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 8%, var(--bg))">
+      <span class="badge nw" style="color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); font-weight: 600; font-family: var(--mono)">Replay {{rp.clock}} · +{{rp.elapsed}}</span>
+      <button class="ghost" onClick="{{rp.toggle}}" aria-label="{{rp.playLabel}}" style="border: 1px solid var(--line-strong); height: 30px; min-width: 64px; padding: 0 10px; border-radius: 7px; font-size: 12.5px">{{rp.playLabel}}</button>
+      <input type="range" aria-label="Replay time" min="0" max="1000" step="1" value="{{rp.pos}}" onInput="{{rp.seek}}" style="flex: 1 1 220px; min-width: 140px; accent-color: var(--accent)">
+      <span style="position: relative; display: inline-flex">
+        <select class="sel" aria-label="Replay speed" value="{{rp.speed}}" onChange="{{rp.setSpeed}}">
+          <option value="60">1 min/s</option><option value="300">5 min/s</option><option value="900">15 min/s</option>
+        </select>
+      </span>
+      <button class="ghost" onClick="{{rp.live}}" style="height: 30px; padding: 0 12px; border-radius: 7px; font-size: 12.5px; border-color: var(--live); color: var(--live)">Live</button>
+      <span style="font-size: 12.5px; color: var(--muted)">Read only: the buttons that act on the swarm are off while you replay.</span>
     </section>
   </template>
 
@@ -1289,7 +1308,15 @@ function markdown(text) {
   return out.map((b) => { delete b.open; return b; });
 }
 
-const api = { markdown: markdown, derive: (ev, tq) => Component.derive(ev, tq), roles: () => Component.roles(), tasqxAdapter: tasqxAdapter, parseJsonl: parseJsonl, shortId: shortId };
+// Replay: the events up to a moment, and the first and last event time (a loop, not Math.min(...times), so a long log
+// never overflows the stack).
+function until(events, t) { return events.filter((e) => Date.parse(e.ts) <= t); }
+function span(events) {
+  let a = Infinity, b = -Infinity;
+  for (const e of events) { const t = Date.parse(e.ts); if (t < a) a = t; if (t > b) b = t; }
+  return a <= b ? [a, b] : null;
+}
+const api = { markdown: markdown, derive: (ev, tq) => Component.derive(ev, tq), roles: () => Component.roles(), tasqxAdapter: tasqxAdapter, parseJsonl: parseJsonl, shortId: shortId, until: until, span: span };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SwarmDerive = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -1410,11 +1437,26 @@ class Component extends DCLogic {
   }
 
   // New data from the poller (see the live data section below).
+  // While replaying, the page shows the log up to replay.t, and live-only facts (sessions, cost, machine) are hidden.
   load(live) {
-    this.M = SwarmDerive.derive(live.events, live.tq);
-    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = live.error; this.sessions = live.sessions; this.cost = live.cost; this.res = live.res;
+    this.live = live; const r = this.replay;
+    this.M = SwarmDerive.derive(r ? SwarmDerive.until(live.events, r.t) : live.events, live.tq);
+    this.hasTq = !!live.tq && Object.keys(live.tq).length > 0; this.error = r ? null : live.error;
+    this.sessions = r ? null : live.sessions; this.cost = r ? null : live.cost; this.res = r ? null : live.res;
     this.forceUpdate();
   }
+  now() { return this.replay ? this.replay.t : Date.now(); }
+  // A control that acts on the swarm needs `swarm dashboard` serving the page, and is off while replaying.
+  served() { return !this.replay && location.protocol !== 'file:'; }
+  replayTo(t, playing) {
+    const sp = SwarmDerive.span((this.live || {}).events || []); if (!sp) return;
+    const r = this.replay || (this.replay = { speed: 300 });
+    r.t = Math.min(Math.max(t, sp[0]), sp[1]); r.playing = playing && r.t < sp[1];
+    clearInterval(this.rpTimer);
+    if (r.playing) this.rpTimer = setInterval(() => { const x = this.replay; if (x) this.replayTo(x.t + x.speed * 250, true); }, 250);
+    this.load(this.live);
+  }
+  replayStop() { clearInterval(this.rpTimer); this.replay = null; this.load(this.live); }
 
   /* Filters live in the URL hash, so a filtered board can be bookmarked: #ms=m2&tag=%2Bperf&hide=1 */
   static fromHash() {
@@ -1626,9 +1668,9 @@ class Component extends DCLogic {
       } catch (x) { this.setState({ askError: 'Could not send: ' + x.message }); }
       this.setState({ askBusy: null });
     };
-    const askServed = location.protocol !== 'file:';
+    const askServed = this.served();
     // An ask the hook gave up on, or whose session was stopped hard, closes itself after the hook's 25-minute wait.
-    const askViews = (M.asks || []).filter((x) => !x.resolved && !P.stopped && Date.now() - new Date(x.e.ts).getTime() < 26 * 60000).map((x) => ({
+    const askViews = (M.asks || []).filter((x) => !x.resolved && !P.stopped && this.now() - new Date(x.e.ts).getTime() < 26 * 60000).map((x) => ({
       who: window.SwarmDerive.shortId(x.e.actor), time: hm(x.e.ts), what: x.e.summary.replace(/^Asks you to allow /, ''),
       busy: s.askBusy === x.id, canAnswer: askServed, readOnly: !askServed,
       allow: () => permit(x.id, true), deny: () => permit(x.id, false)
@@ -1647,7 +1689,7 @@ class Component extends DCLogic {
         } catch (x) { this.setState({ escError: 'Could not send: ' + x.message }); }
         this.setState({ escBusy: false });
       };
-      const served = location.protocol !== 'file:';
+      const served = this.served();
       Object.assign(escView, {
         canAnswer: served, readOnly: !served, busy: !!s.escBusy, text: s.escText || '',
         optionBtns: escView.options.map((o) => ({ text: o, pick: () => answer(o) })),
@@ -1676,13 +1718,13 @@ class Component extends DCLogic {
     const sess = this.sessions;
     // Estimated spend per session from `swarm cost --json` (GET api/cost), keyed by roster name; null until known.
     const cost = this.cost, spent = (id) => cost && cost.agents[id] ? cost.agents[id].usd : null;
-    const silentMin = (a) => a.last ? Math.floor((Date.now() - new Date(a.last).getTime()) / 60000) : 0;
+    const silentMin = (a) => a.last ? Math.floor((this.now() - new Date(a.last).getTime()) / 60000) : 0;
     // Busy: the live session says so when it is known (mid-turn, or blocked on input); the log only knows assigned tasks,
     // and misses work without a task id, such as PLN-01 writing the plan.
     const liveOf = (a) => sess && sess[a.id];
     const isBusy = (a) => sess ? !!liveOf(a) && (liveOf(a).status === 'busy' || liveOf(a).state === 'blocked')
       : ['working', 'reviewing', 'testing', 'blocked', 'advising'].indexOf(a.status) !== -1;
-    const served = location.protocol !== 'file:';
+    const served = this.served();
     const attach = async (id) => {
       this.setState({ attachMsg: 'Opening ' + id + '…' });
       try {
@@ -1890,10 +1932,10 @@ class Component extends DCLogic {
           this.setState({ ctlBusy: null });
         };
         return {
-          show: location.protocol !== 'file:' && !!M.events.length && !P.closed && !P.stopped,
+          show: this.served() && !!M.events.length && !P.closed && !P.stopped,
           paused: !!P.paused, running: !P.paused, busy: !!s.ctlBusy,
           pause: act('pause'), resume: act('resume'), stop: act('stop'),
-          canRestart: location.protocol !== 'file:' && !!P.stopped && !P.closed, restart: act('restart'),
+          canRestart: this.served() && !!P.stopped && !P.closed, restart: act('restart'),
           restartLabel: s.ctlBusy === 'restart' ? 'Restarting…' : 'Restart',
           pauseLabel: s.ctlBusy === 'pause' ? 'Pausing the swarm…' : 'Pause the swarm', resumeLabel: s.ctlBusy === 'resume' ? 'Resuming the swarm…' : 'Resume the swarm',
           stopLabel: s.ctlBusy === 'stop' ? 'Stopping the swarm…' : (s.confirmStop ? 'Click again to stop the swarm' : 'Stop the swarm'),
@@ -1904,7 +1946,21 @@ class Component extends DCLogic {
       })(),
       hasAsks: askViews.length > 0, asks: askViews, hasAskError: !!s.askError, askError: s.askError || '',
       hasEsc: !!esc && !P.stopped && s.escHidden !== esc.id, esc: escView, hideEsc: () => this.setState({ escHidden: esc ? esc.id : null }),
-      liveLabel: this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : (P.stopped ? 'Stopped' : (P.paused ? 'Paused' : (orcAsleep ? 'ORC asleep' : 'Live'))))), liveColor: P.closed || P.stopped || this.error || !M.events.length ? 'var(--faint)' : (P.paused || orcAsleep ? 'var(--warn)' : 'var(--live)'), liveCls: P.closed || P.stopped || P.paused || orcAsleep || this.error || !M.events.length ? '' : 'pulse',
+      rp: (() => {
+        const sp = SwarmDerive.span((this.live || {}).events || []), r = this.replay;
+        const two = (n) => String(n).padStart(2, '0'), clock = (t) => { const d = new Date(t); return two(d.getHours()) + ':' + two(d.getMinutes()); };
+        const mins = r && sp ? Math.round((r.t - sp[0]) / 60000) : 0;
+        return {
+          can: !r && !!sp && sp[1] > sp[0], on: !!r, start: () => this.replayTo(sp ? sp[0] : 0, true),
+          clock: r ? clock(r.t) : '', elapsed: Math.floor(mins / 60) + 'h' + two(mins % 60),
+          pos: r && sp ? Math.round(1000 * (r.t - sp[0]) / Math.max(1, sp[1] - sp[0])) : 0,
+          seek: (e) => sp && this.replayTo(sp[0] + (sp[1] - sp[0]) * Number(e.target.value) / 1000, false),
+          playLabel: r && r.playing ? 'Pause' : 'Play', toggle: () => r && this.replayTo(r.playing || r.t < sp[1] ? r.t : sp[0], !r.playing),
+          speed: String(r ? r.speed : 300), setSpeed: (e) => { if (r) { r.speed = Number(e.target.value); this.replayTo(r.t, r.playing); } },
+          live: () => this.replayStop()
+        };
+      })(),
+      liveLabel: this.replay ? 'Replay' : this.error === 'offline' ? 'Offline · retrying' : (!M.events.length ? 'Waiting' : (P.closed ? 'Closed' : (P.stopped ? 'Stopped' : (P.paused ? 'Paused' : (orcAsleep ? 'ORC asleep' : 'Live'))))), liveColor: this.replay ? 'var(--accent)' : P.closed || P.stopped || this.error || !M.events.length ? 'var(--faint)' : (P.paused || orcAsleep ? 'var(--warn)' : 'var(--live)'), liveCls: this.replay || P.closed || P.stopped || P.paused || orcAsleep || this.error || !M.events.length ? '' : 'pulse',
       liveTitle: orcAsleep ? 'ORC-01\'s session has ended. The swarm guard wakes it when a reply comes in, or after a quiet spell.' : '',
       // The machine, from `swarm resources --json` (GET api/resources): its strain, and what the guard eased.
       ...(() => { const r = this.res; if (!r) return { hasRes: false };

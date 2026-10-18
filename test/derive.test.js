@@ -172,3 +172,20 @@ test('markdown for ORC-01\'s chat replies: blocks and inline marks, and nothing 
   assert.equal(x[0].lines[0].map((s) => s.text).join(''), '[x](javascript:alert(1)) <img src=x onerror=alert(1)>');
   assert.deepEqual(md('a *b* c_d_e').map((y) => y[0] ? y : y.lines[0].map((s) => s.t))[0], ['text', 'i', 'text'], 'snake_case is not italic');
 });
+
+test('replay (until, span): the board at a moment of the real log is the board as it was then', () => {
+  const ev = D.parseJsonl(fx('events.real.jsonl'));
+  const sp = D.span(ev);
+  assert.deepEqual([...sp], [Date.parse(ev[0].ts), Date.parse(ev[ev.length - 1].ts)]);
+  const first = ev.find((e) => e.type === 'task_complete');
+  const m = D.derive(D.until(ev, Date.parse(first.ts)));
+  assert.equal(Object.values(m.tasks).filter((t) => t.lane === 'done').length,
+    new Set(D.until(ev, Date.parse(first.ts)).filter((e) => e.type === 'task_complete').map((e) => e.task)).size, 'done then = completed by then');
+  assert.ok(D.until(ev, Date.parse(first.ts)).includes(first), 'the event at that moment is in'); assert.equal(m.tasks[first.task].lane, 'done');
+  assert.ok(Object.values(m.tasks).some((t) => t.lane !== 'done'), 'work still open at that moment');
+  assert.equal(m.project.closed, null, 'not closed yet');
+  assert.deepEqual(D.derive(D.until(ev, sp[1])).tasks, D.derive(ev).tasks, 'the last moment is the whole run');
+  assert.equal(D.until(ev, sp[0] - 1).length, 0);
+  assert.equal(D.span([]), null);
+  assert.equal(D.until([{ ts: 'not a time', type: 'x' }], sp[1]).length, 0, 'an event without a time is left out');
+});
