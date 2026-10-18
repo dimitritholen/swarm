@@ -1119,10 +1119,19 @@ http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 $3"
                  fi
                  [ -z "$ctx" ] || [ "$ctx" -lt 100000 ] || echo "swarm: $name carries $((ctx / 1000))k tokens of context, re-read every turn: for a new task, release it and hire it fresh" >&2
-                 # -n keeps the name. Claude Code then continues the conversation as a copy with the session's saved
-                 # options and a new id (checked live); without -n, a copy of a session that was still stopping got an
-                 # auto title ("release qa-01 stale brief"), and the guard, missing $name, woke ORC-01 a second time.
-                 prepare_project; exec claude --bg --resume "$sid" -n "$name" "$3" ;;
+                 # -n keeps the name: without it, a copy of a session that was still stopping got an auto title ("release
+                 # qa-01 stale brief"), and the guard, missing $name, woke ORC-01 a second time. The resumed copy keeps
+                 # the conversation but none of the session's options, so it gets them all again, as hire gives them,
+                 # with the model and effort of its hire from the log: in the nobq run a woken DEV-02 ran in auto mode,
+                 # without the swarm's settings and hooks, on the default model, and a classifier refused its merge.
+                 msg=$3
+                 if [ "$(role_of "$2")" = ORC ]; then sp="$(cat "$kit/prompts/ORC-01.md")
+<session_prefix>$prefix</session_prefix>"; else sp=$("$0" worker-prompt "$2"); fi
+                 me=$(jq -r --arg n "$name" 'select(.type == "hire" and (.data.session // "") == $n) | "\(.data.model // "-") \(.data.effort // "-")"' .swarm/events.jsonl 2>/dev/null | tail -1)
+                 model=${me% *} effort=${me#* }; [ "$model" != - ] || model=; [ "$effort" != - ] || effort=
+                 prepare_project
+                 # shellcheck disable=SC2046 # worker_flags is meant to split into flags
+                 exec claude --bg --resume "$sid" $(worker_flags "$2") -n "$name" --append-system-prompt "$sp" ${model:+--model "$model"} ${effort:+--effort "$effort"} "$msg" ;;
   release)       # swarm release SESSION: stop a worker and every process it left running. `claude stop` ends the session
                  # alone; its builds, dev servers and background commands live on. The set is taken before the stop, because
                  # the stop reparents the children to launchd, where only the environment marker still finds them. Works for a
