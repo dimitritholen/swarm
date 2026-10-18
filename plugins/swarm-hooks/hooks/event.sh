@@ -101,9 +101,14 @@ case $event in
             $0 ~ s"([^[:space:]]*/)?(test|build)\\.sh([[:space:]]|$)" { print "heavy"; exit }')
           if [ -n "$via" ]; then
             sw=$(cd "$(dirname "$0")/../../../bin" && pwd)/swarm
-            printf '%s' "$in" | jq -c --arg sw "$sw" --arg via "$via" --arg c "$cmd" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
+            # The command goes in a script file in the session's scratch folder (gone when the session ends), not inline
+            # in sh -c '...': Claude Code cannot check a quoted script with a heredoc for danger, and asked the user even
+            # under bypassPermissions, so DEV-01 sat waiting in the nobq run.
+            sd=${CLAUDE_JOB_DIR:-}/tmp; [ -n "${CLAUDE_JOB_DIR:-}" ] && mkdir -p "$sd" 2>/dev/null || sd=${TMPDIR:-/tmp}
+            sf=$(mktemp "${sd%/}/swarm-$via.XXXXXX") && printf '%s\n' "$cmd" > "$sf" || exit 0
+            printf '%s' "$in" | jq -c --arg sw "$sw" --arg via "$via" --arg f "$sf" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
               permissionDecisionReason: "runs in one of the machine'"'"'s \($via) slots",
-              updatedInput: (.tool_input + {command: ($sw + " " + $via + " sh -c " + ($c | @sh)), timeout: 600000})}}'
+              updatedInput: (.tool_input + {command: ($sw + " " + $via + " sh " + ($f | @sh)), timeout: 600000})}}'
             exit 0
           fi ;; esac
         if printf '%s' "$cmd" | grep -qE "${s}rm[[:space:]]+(-[a-zA-Z]*[rR]|--recursive)"; then

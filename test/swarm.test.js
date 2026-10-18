@@ -811,8 +811,8 @@ test('heavy slots: the hook routes builds and tests through swarm heavy, which w
     return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.updatedInput : null;
   };
   for (const c of ['cargo build --release', 'cd app && npm run build', 'npm test', 'go test ./...', 'scripts/test.sh', 'pytest -q'])
-    assert.match(pre(c).command, /\/bin\/swarm heavy sh -c /, c);
-  assert.match(pre('npx playwright test').command, /\/bin\/swarm pw sh -c /);
+    assert.match(pre(c).command, /\/bin\/swarm heavy sh '[^']*swarm-heavy\.\w+'$/, c);
+  assert.match(pre('npx playwright test').command, /\/bin\/swarm pw sh '[^']*swarm-pw\.\w+'$/);
   assert.equal(pre('npx playwright test').timeout, 600000, 'the wait for a slot never kills the build');
   assert.equal(pre('npx playwright test').description, 'd', 'the rest of the input is kept');
   for (const c of ['git status', 'ls -la', 'swarm heavy cargo build', 'cat build.log']) assert.equal(pre(c), null, c);
@@ -820,6 +820,11 @@ test('heavy slots: the hook routes builds and tests through swarm heavy, which w
   const quoted = pre(`echo "it's" 'a "test"' && make --version >/dev/null 2>&1; exit 3`);
   const r = spawnSync('sh', ['-c', quoted.command], { encoding: 'utf8', env: e, cwd: cfg });
   assert.equal(r.stdout, `it's a "test"\n`); assert.equal(r.status, 3);
+  // The nobq run: a heredoc in the command, inline in sh -c '...', was a script Claude Code could not check, so it asked
+  // the user despite bypassPermissions. The rewrite is one short line that runs the command from a file, heredoc and all.
+  const doc = pre(`cat > out.txt <<'EOF'\nit's "here"\nEOF\nmake --version >/dev/null 2>&1; cat out.txt`);
+  assert.doesNotMatch(doc.command, /\n|<<|EOF/);
+  assert.equal(spawnSync('sh', ['-c', doc.command], { encoding: 'utf8', env: e, cwd: cfg }).stdout, `it's "here"\n`);
   // 8 GB and 8 cores: 2 slots, so each build gets 4 jobs and 2 GB of Node heap.
   assert.equal(run(['heavy', 'sh', '-c', 'echo $CARGO_BUILD_JOBS $MAKEFLAGS $NODE_OPTIONS'], { cwd: cfg, env: e }).stdout.trim(), '4 -j4 --max-old-space-size=2048');
   // One slot: a second build waits for the first.
@@ -1263,7 +1268,7 @@ test('unattended: a worker needs no click for its own ~/.claude/jobs/<id>/tmp, n
   assert.equal(hook('PreToolUse', 'Bash', { command: 'rm -rf $CLAUDE_JOB_DIR/../0badbeef/tmp' }).status, 2, 'another job, through ..');
   // A log line that mentions a test run is not a test run: it is not sent through a heavy slot.
   assert.equal(hook('PreToolUse', 'Bash', { command: `swarm-log ua-QA-01 review_pass 1640 "PASS, npm test 15/15" '{"findings":[{"summary":"mutants keep npm test 15/15"}]}'` }).stdout, '');
-  assert.match(hook('PreToolUse', 'Bash', { command: 'npm test 2>&1 | tail -3' }).stdout, /swarm heavy sh -c/);
+  assert.match(hook('PreToolUse', 'Bash', { command: 'npm test 2>&1 | tail -3' }).stdout, /swarm heavy sh /);
   assert.equal(hook('PreToolUse', 'Write', { file_path: path.join(home, '.claude/jobs/0badbeef/tmp/x') }).status, 2);
   assert.equal(hook('PreToolUse', 'Write', { file_path: path.join(home, '.claude/settings.json') }).status, 2);
   // Claude Code asks about its own folder (it guards everything under ~/.claude): allowed at once, no wait on a person.
@@ -1407,7 +1412,7 @@ test('swarm-hooks: text a command carries (a heredoc, a double-quoted string) is
   assert.match(hook(`cat > notes.txt <<EOF\nplain\nEOF\nnpm install -g typescript`), /installs software for the whole machine/);
   assert.match(hook(`sh -c 'brew install jq'`), /installs software for the whole machine/);
   assert.match(hook(`osascript -e "tell application \\"System Events\\" to keystroke \\"a\\""`), /types into another app/);
-  assert.match(hook(`cat <<'EOF' > x\ntext\nEOF\nnpm test`), /swarm heavy sh -c/);
+  assert.match(hook(`cat <<'EOF' > x\ntext\nEOF\nnpm test`), /swarm heavy sh /);
 });
 
 test('guard supervision survives event text with escaped newlines and backslashes (macOS sh echo expands them)', () => {
