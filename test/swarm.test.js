@@ -1203,6 +1203,10 @@ test('idempotency: one task_complete per task, one brief per task unless a reass
   const logf = path.join(dir, '.swarm/events.jsonl');
   const log = (...a) => spawnSync(path.join(kit, 'bin/swarm-log'), a, { cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { SWARM_LOG: logf }) });
   log('ORC-01', 'project_start', '-', 'go');
+  // The juxq run: a follow-up added in tasqx alone was briefed and built, and verify found a task the log never created.
+  const bare = log('ORC-01', 'assign', '4', 'build', '{"to":"ip-DEV-01"}');
+  assert.equal(bare.status, 2); assert.match(bare.stderr, /#4 has no task_create in the log: log it first/);
+  log('PLN-01', 'task_create', '4', 'Parser', '{"title":"Parser"}');
   assert.equal(log('ORC-01', 'assign', '4', 'build', '{"to":"ip-DEV-01"}').status, 0);
   const again = log('ORC-01', 'assign', '4', 'build again', '{"to":"ip-DEV-01"}');
   assert.equal(again.status, 2); assert.match(again.stderr, /#4 is already assigned \(to ip-DEV-01 at .*\): to move it, log reassign/);
@@ -1216,7 +1220,7 @@ test('idempotency: one task_complete per task, one brief per task unless a reass
   assert.deepEqual(both.map((r) => r.code), [0, 0], 'the second is not an error for its writer');
   assert.equal(both.filter((r) => /#4 is already complete/.test(r.err)).length, 1);
   const types = fs.readFileSync(logf, 'utf8').trim().split('\n').map((l) => JSON.parse(l).type);
-  assert.deepEqual(types, ['project_start', 'assign', 'reassign', 'task_complete']);
+  assert.deepEqual(types, ['project_start', 'task_create', 'assign', 'reassign', 'task_complete']);
   // A new run (project_start) starts the count again.
   log('ORC-01', 'project_start', '-', 'again'); assert.equal(log('ORC-01', 'assign', '4', 'build', '{"to":"ip-DEV-01"}').status, 0);
   // swarm verify flags both duplicates in a log written before (the swarmtray run).

@@ -54,6 +54,11 @@ case $2 in task_complete|assign)
   trap 'rmdir "$lock" 2>/dev/null || true' EXIT
   prev=$(touch "$SWARM_LOG"; grep -E '"type":"project_start"|"task":"'"$3"'"' "$SWARM_LOG" | jq -c --arg t "$3" --arg ty "$2" 'select(.type == "project_start" or (.task == $t and (.type == $ty or ($ty == "assign" and .type == "reassign"))))' 2>/dev/null |
     awk '/"type":"project_start"/ { l = ""; next } { l = $0 } END { print l }')
+  # A task is briefed only once it is in the log: in the juxq run PRD-01 added follow-up #1813 in tasqx alone, ORC-01
+  # built it, and swarm verify found a task the log never created.
+  if [ "$2" = assign ] && [ "$3" != - ] && ! grep -F '"task_create"' "$SWARM_LOG" | jq -e --arg t "$3" 'select(.type == "task_create" and (.task | tostring) == $t)' >/dev/null 2>&1; then
+    echo "swarm-log: #$3 has no task_create in the log: log it first, swarm-log <you> task_create $3 \"<title>\" '{\"title\":\"<title>\"}', then assign" >&2; exit 2
+  fi
   if [ -n "$prev" ] && [ "$3" != - ]; then
     if [ "$2" = task_complete ]; then
       echo "swarm-log: #$3 is already complete ($(printf '%s\n' "$prev" | jq -r '"\(.actor) at \(.ts)"')): nothing logged" >&2; exit 0; fi
