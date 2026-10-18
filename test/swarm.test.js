@@ -460,6 +460,24 @@ test('swarm cost: each response once, priced from the prices file; the guard pau
   } finally { try { process.kill(sleeper.pid, 'SIGCONT'); sleeper.kill('SIGKILL'); } catch (x) {} }
 });
 
+test('guard: an acceptance task briefed to PRD-01 is completed on its accept; a verdict filed under a build task completes nothing', () => {
+  const p = supervised('ac', [{ ts: iso(30), actor: 'ac-ORC-01', type: 'project_start', summary: 'go' },
+    { ts: iso(29), actor: 'ac-PLN-01', type: 'task_create', task: '4', summary: 'x', data: { title: 'Parser' } },
+    { ts: iso(28), actor: 'ac-ORC-01', type: 'assign', task: '4', summary: 'x', data: { to: 'ac-DEV-01' } },
+    { ts: iso(27), actor: 'ac-PRD-01', type: 'accept', task: '4', summary: 'm1 ACCEPT (filed under a build task)' },
+    { ts: iso(20), actor: 'ac-ORC-01', type: 'task_create', task: '9', summary: 'x', data: { title: 'm1 product acceptance' } },
+    { ts: iso(19), actor: 'ac-ORC-01', type: 'assign', task: '9', summary: 'x', data: { to: 'ac-PRD-01' } },
+    { ts: iso(18), actor: 'ac-PRD-01', type: 'reject', task: '9', summary: 'm1 REJECT' },
+    { ts: iso(10), actor: 'ac-PRD-01', type: 'accept', task: '9', summary: 'm1 ACCEPT' }], { live: [{ name: 'ac-ORC-01', id: 'o1', status: 'busy', pid: 999991 }] });
+  const bin = p.e.PATH.split(':')[0];
+  fs.writeFileSync(path.join(bin, 'tasqx'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${bin}/tasqx-calls"\n`, { mode: 0o755 });
+  // The ruxq run: ORC-01 completed the acceptance tasks in tasqx alone, and the log never said so.
+  assert.equal(p.tick(), 'complete ac #9');
+  assert.equal(fs.readFileSync(path.join(bin, 'tasqx-calls'), 'utf8'), 'done 9\n', 'not #4: unreviewed, unmerged');
+  const done = p.log().pop(); assert.deepEqual([done.actor, done.type, done.task, done.data.acceptor], ['swarm', 'task_complete', '9', 'ac-PRD-01']);
+  assert.equal(p.tick(), '', 'once');
+});
+
 test('swarm-hooks: a dialog and a printed reply become waiting and reply events; the guard notifies once and hands both to an ended ORC-01', () => {
   const p = supervised('sh', [{ ts: iso(10), actor: 'sh-ORC-01', type: 'project_start', summary: 'go' }]);
   const hook = (input, who) => spawnSync('sh', [path.join(kit, 'plugins/swarm-hooks/hooks/event.sh')],

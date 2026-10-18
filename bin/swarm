@@ -382,13 +382,20 @@ run_state() {
         open_tasks: [$ev | map(select(.task != null)) | group_by(.task)[] | select(any(.type == "task_complete") | not)
                      | ([.[] | select(.type == "task_create")] | last | .data.title // .summary) as $title
                      | (last) as $l | "#\(.[0].task) \($title // "")"[0:90] + " — last: \($l.actor | sub("^" + $p; "")) \($l.type) at \($l | t | hm)"],
-        ready: [$ev | map(select(.task != null)) | group_by(.task)[]
+        ready: ([$ev | map(select(.task != null)) | group_by(.task)[]
                 | select(any(.type == "merged") and (any(.type == "task_complete") | not))
                 | ([.[] | select(.type | IN("review_pass", "review_fail"))] | last) as $rv
                 | ([.[] | select(.type | IN("test_pass", "test_fail"))] | last) as $ts
                 | select($rv.type == "review_pass" and ((any(.type == "test_assign") | not) or $ts.type == "test_pass"))
                 | {task: .[0].task, reviewer: $rv.actor, tester: $ts.actor, commit: ([.[] | select(.type == "merged")] | last | .data.commit),
-                   reviewed: ($rv.data.commit // ""), tested: ($ts.data.commit // "")}],
+                   reviewed: ($rv.data.commit // ""), tested: ($ts.data.commit // "")}]
+               # An acceptance task, briefed to PRD-01, is done when the last PRD-01 verdict on it is accept: in the ruxq run
+               # ORC-01 completed #1883 and #1886 in tasqx alone, and swarm verify found them still in the doing lane.
+               + [$ev | map(select(.task != null)) | group_by(.task)[]
+                  | select((any(.type == "task_complete") | not)
+                      and any(.[]; (.type == "assign" or .type == "reassign") and ((.data.to // "") | test("-PRD-[0-9]+$"))))
+                  | ([.[] | select((.type == "accept" or .type == "reject") and (.actor | test("-PRD-[0-9]+$")))] | last) as $v
+                  | select($v.type == "accept") | {task: .[0].task, accepted: $v.actor}]),
         unseen: [$ev[] | select(.actor != $orc and t > $ol
                    and (.type | IN("message", "reply", "waiting", "task_complete", "gate", "capacity", "user_message", "delivered", "blocked", "review_pass", "review_fail", "test_pass", "test_fail", "merged", "accept", "reject", "advice", "answer")))
                  | "\(.ts[11:16]) \(.actor) \(.type)\(if .task then " #\(.task)" else "" end)\(if .type == "user_message" then " " + .data.id else "" end): \(if .type == "answer" then .data.answer // .summary else .data.text // .summary end)"],
@@ -576,6 +583,12 @@ ROWS
     [ "$sl" = "$(cat "$dir/.swarm/stuck" 2>/dev/null)" ] || { printf '%s\n' "$sl" | grep . > "$dir/.swarm/stuck" || : > "$dir/.swarm/stuck"; }
     for t in $(printf '%s\n' "$r" | jq -c '.ready[]'); do
       id=$(printf '%s\n' "$t" | jq -r .task)
+      acc=$(printf '%s\n' "$t" | jq -r '.accepted // empty')
+      if [ -n "$acc" ]; then
+        tasqx done "$id" >/dev/null 2>&1 || true     # ORC-01 may have completed it in tasqx already
+        SWARM_LOG=$log "$kit/bin/swarm-log" swarm task_complete "$id" "Completed by the guard: accepted by $acc" "$(jq -cn --arg a "$acc" '{acceptor: $a}')" || true
+        echo "complete $p #$id"; continue
+      fi
       # Only the reviewed change: otherwise log why, once per merged commit, and leave the task to ORC-01.
       gate=$(merge_gate "$dir" "$(printf '%s\n' "$t" | jq -r .reviewed)" "$(printf '%s\n' "$t" | jq -r '.commit // ""')" "$(printf '%s\n' "$t" | jq -r .tested)")
       if [ -n "$gate" ]; then
