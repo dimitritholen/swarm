@@ -29,5 +29,5 @@ Approve only code you would be comfortable being paged for.
 </verdict>
 
 <role_tools>
-- `differential-review`: use it for a security-focused pass over the diff and the code it touches, after your correctness review. Run it against the local branch (`git diff main...task/<id>`), never a remote PR.
+- `differential-review`: use it for a security-focused pass over the diff and the code it touches, after your correctness review. Run it against the local branch (`git diff "$(swarm branch)"...task/<id>`), never a remote PR.
 </role_tools>

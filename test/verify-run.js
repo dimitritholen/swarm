@@ -63,15 +63,17 @@ for (const t of tqTasks) {
 }
 good(`compared ${tqTasks.length} tasks field by field`);
 const git = (a) => { try { return cp.execSync('git -C ' + JSON.stringify(dir) + ' ' + a, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'ok'; } catch (e) { return null; } };
+// The swarm's branch (bin/swarm int_branch): .swarm/branch, main for a project started before it existed.
+const ib = (() => { try { return fs.readFileSync(path.join(dir, '.swarm/branch'), 'utf8').split('\n')[0].trim() || 'main'; } catch (e) { return 'main'; } })();
 for (const t of Object.values(m.tasks)) {
   for (const c of [t.commit, t.mergedCommit].filter(Boolean)) {
     if (!git('cat-file -e ' + c + '^{commit}')) bad(`#${t.id} commit ${c} not in the repo`);
-    else if (t.lane === 'done' && git('merge-base --is-ancestor ' + c + ' main') === null) bad(`#${t.id} commit ${c} not on main`);
+    else if (t.lane === 'done' && git('merge-base --is-ancestor ' + c + ' ' + ib) === null) bad(`#${t.id} commit ${c} not on ${ib}`);
   }
   for (const a of t.artifacts) if (!fs.existsSync(path.join(dir, '.swarm', a.path))) bad(`#${t.id} artifact missing on disk: ${a.path}`);
 }
 // A closed project leaves nothing behind: the guard removes merged worktrees and branches, so any left hold unmerged work.
-if (m.project.closed && git('rev-parse --verify -q main')) {
+if (m.project.closed && git('rev-parse --verify -q ' + ib)) {
   const left = (git("branch --format='%(refname:short)'") || '').split('\n').filter((b) => b.startsWith('task/'));
   const wts = (git('worktree list --porcelain') || '').split('\n').filter((l) => l.startsWith('worktree ')).length - 1;
   left.length || wts > 0 ? bad(`left after the close: ${left.length} task branches (${left.join(' ')}), ${Math.max(wts, 0)} extra worktrees`) : good('no task branch or worktree left after the close');

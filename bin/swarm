@@ -315,12 +315,12 @@ end_session() {
 # never released; and the worktrees and task/* branches already merged into main go. Unmerged work stays, for you.
 sweep_project() {
   for id in $(agents_all_json | jq -r --arg p "$1-" '.[] | select((.name // "") | startswith($p)) | .id // empty'); do drop_tmp "$id"; done
-  git -C "$2" rev-parse --verify -q main >/dev/null 2>&1 || return 0
+  ib=$(int_branch "$2"); git -C "$2" rev-parse --verify -q "$ib" >/dev/null 2>&1 || return 0
   git -C "$2" worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} /^branch refs\/heads\/task\//{print w}' | while IFS= read -r w; do
-    b=$(git -C "$w" rev-parse HEAD 2>/dev/null) && git -C "$2" merge-base --is-ancestor "$b" main && git -C "$2" worktree remove --force "$w" 2>/dev/null || true
+    b=$(git -C "$w" rev-parse HEAD 2>/dev/null) && git -C "$2" merge-base --is-ancestor "$b" "$ib" && git -C "$2" worktree remove --force "$w" 2>/dev/null || true
   done
   git -C "$2" worktree prune
-  git -C "$2" branch --merged main --format='%(refname:short)' | grep '^task/' | while IFS= read -r b; do git -C "$2" branch -q -d "$b" 2>/dev/null || true; done; }
+  git -C "$2" branch --merged "$ib" --format='%(refname:short)' | grep '^task/' | while IFS= read -r b; do git -C "$2" branch -q -d "$b" 2>/dev/null || true; done; }
 # Supervision. ORC-01 is a background session that ends ~2 minutes after its last reply, and only a worker with a
 # reply wakes it. The guard covers the rest: every open project is in the registry (prefix<TAB>folder, written by
 # start), and each tick it wakes an ended ORC-01 when the log holds something it has not seen (a reply, a verdict,
@@ -330,6 +330,8 @@ sweep_project() {
 projects_file() { echo "$(dirname "$gcfg")/projects"; }
 register_project() { f=$(projects_file); mkdir -p "$(dirname "$f")"; touch "$f"
   awk -F'\t' -v p="$1" '$1 != p' "$f" > "$f.tmp"; printf '%s\t%s\n' "$1" "$2" >> "$f.tmp"; mv "$f.tmp" "$f"; }
+# The branch the swarm builds on, from .swarm/branch (written by start); main for a project started before it existed.
+int_branch() { b=$(head -1 "${1:-.}/.swarm/branch" 2>/dev/null || true); echo "${b:-main}"; }
 unregister_project() { f=$(projects_file); [ ! -f "$f" ] || { awk -F'\t' -v p="$1" '$1 != p' "$f" > "$f.tmp"; mv "$f.tmp" "$f"; }; }
 # notify TITLE TEXT: a desktop notification. SWARM_NOTIFY names a command to run instead, for the tests.
 notify() {
@@ -423,15 +425,16 @@ merge_gate() {
   r=$(git -C "$1" rev-parse -q --verify "$2^{commit}" 2>/dev/null) || { echo "the reviewed commit $2 is not in the repo"; return; }
   c=$(git -C "$1" rev-parse -q --verify "$3^{commit}" 2>/dev/null) || { echo "the merged commit $3 is not in the repo"; return; }
   if [ -n "${4:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$4^{commit}" 2>/dev/null)" != "$r" ]; then echo "the tested commit $4 is not the reviewed commit $2"; return; fi
-  git -C "$1" merge-base --is-ancestor "$c" main 2>/dev/null || { echo "the merged commit $3 is not on main"; return; }
+  ib=$(int_branch "$1")
+  git -C "$1" merge-base --is-ancestor "$c" "$ib" 2>/dev/null || { echo "the merged commit $3 is not on $ib"; return; }
   [ "$c" != "$r" ] || return 0
   # main's value before the merge that made it MERGED; without a reflog entry, a merge commit's first parent.
-  b=$(git -C "$1" reflog show --format=%H main 2>/dev/null | awk -v c="$c" 'f { print; exit } $1 == c { f = 1 }')
+  b=$(git -C "$1" reflog show --format=%H "$ib" 2>/dev/null | awk -v c="$c" 'f { print; exit } $1 == c { f = 1 }')
   [ -n "$b" ] || b=$(git -C "$1" rev-parse -q --verify "$c^1" 2>/dev/null) || true
-  [ -n "$b" ] || { echo "main's state before the merge of $3 is unknown"; return; }
+  [ -n "$b" ] || { echo "$ib's state before the merge of $3 is unknown"; return; }
   # -U0: without context lines, a clean rebase over a neighbouring change keeps its patch id (pickq run: a rebased
   # #1689, the same change, was gated).
-  same_change "$1" "$r" "$b" "$c" || echo "main took a different change in $3 than the reviewed commit $2"; }
+  same_change "$1" "$r" "$b" "$c" || echo "$ib took a different change in $3 than the reviewed commit $2"; }
 # same_change DIR REVIEWED BASE COMMIT: COMMIT adds to BASE exactly the change REVIEWED made to its own base.
 same_change() {
   pid() { git -C "$1" diff -U0 "$2" "$3" 2>/dev/null | git -C "$1" patch-id --stable 2>/dev/null | cut -d' ' -f1; }
@@ -841,10 +844,22 @@ start() {
   # Workers need a git repo with a commit for worktrees. Keep the swarm log out of git, without touching .gitignore.
   git rev-parse --verify -q HEAD >/dev/null 2>&1 || { git init -q 2>/dev/null; git commit -q --allow-empty -m "init"; }
   grep -qx '.swarm/' "$(git rev-parse --git-path info/exclude)" 2>/dev/null || echo '.swarm/' >> "$(git rev-parse --git-path info/exclude)"
+  # The swarm builds on a branch of its own, so your main stays as it was and the result is a branch to open a PR from:
+  # started on main, master, develop or trunk, it makes swarm/<prefix> from it; started on any other branch, it uses
+  # that one. Uncommitted changes would go along with the switch, so it asks for a clean tree first.
+  if [ ! -f .swarm/branch ]; then
+    cur=$(git symbolic-ref --short -q HEAD || echo main)
+    case $cur in (main|master|develop|trunk)
+      [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "swarm: $cur has uncommitted changes: commit or stash them first, the swarm builds on a branch of its own (swarm/$prefix)" >&2; exit 1; }
+      git switch -q "swarm/$prefix" 2>/dev/null || git switch -q -c "swarm/$prefix"; cur=swarm/$prefix ;;
+    esac
+    mkdir -p .swarm; echo "$cur" > .swarm/branch
+  fi
   prepare_project
   box_head start
   box_row Project "$prefix"
   box_row Folder "$(pwd | sed "s|^$HOME|~|")"
+  box_row Branch "$(int_branch)"
   box_row Lead "$prefix-ORC-01" "$c_b$c_ink"
   box_row Dashboard 'swarm dashboard (second terminal)' "$c_accent"
   if [ $# -gt 0 ]; then box_status "$c_clay" 'starting ORC-01 with your idea'; else box_status "$c_clay" 'starting ORC-01' 'type your idea at its prompt'; fi
@@ -948,6 +963,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 ' "$port" "$kit/bin/swarm" 2>/dev/null ;;
   prefix)        echo "$prefix" ;;
+  branch)        int_branch "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||')" ;;
   roster)        # Only the roles this project has on: a switched-off role cannot be hired, so ORC-01 and PLN-01 never see it.
                  off=$(cfg_get roles-off)
                  awk -v off=" $off " -F'|' "$roster_row"'if (index(off, " " c " ")) next } 1' "$kit/prompts/roster.md"
@@ -1294,7 +1310,7 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
   verify)        # After (or during) a run: the log against tasqx, git and .swarm/artifacts, through the dashboard's own rules.
                  command -v tasqx >/dev/null && tasqx export "project:$prefix" --out .swarm/tasqx.json >/dev/null 2>&1 || true
                  exec node "$kit/test/verify-run.js" . ;;
-  merge)         # swarm merge <task-id>: the builder's MERGE step. Fast-forwards main to task/<id> only when the branch
+  merge)         # swarm merge <task-id>: the builder's MERGE step. Fast-forwards the swarm's branch to task/<id> only when the branch
                  # holds exactly the change its last review_pass named (a clean rebase keeps it), and that a test_pass named
                  # when a test was assigned. Anything changed since goes back for review before main takes it: in the keyq
                  # run two builders added a test while rebasing and merged it unreviewed.
@@ -1310,8 +1326,10 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  r=$(git -C "$root" rev-parse -q --verify "$rv^{commit}") || { echo "swarm: the reviewed commit $rv is not in the repo" >&2; exit 1; }
                  if [ "$(printf '%s\n' "$last" | jq .tested)" = true ] && [ "$(git -C "$root" rev-parse -q --verify "$ts^{commit}" 2>/dev/null)" != "$r" ]; then
                    echo "swarm: the tested commit ${ts:-(none)} is not the reviewed commit $rv: #$2 needs its test on $rv before it merges" >&2; exit 1; fi
-                 git -C "$root" merge-base --is-ancestor main "$tip" || { echo "swarm: task/$2 is not on top of main: rebase it onto main first" >&2; exit 1; }
-                 same_change "$root" "$r" "$(git -C "$root" rev-parse main)" "$tip" || {
+                 ib=$(int_branch "$root")
+                 [ "$(git -C "$root" symbolic-ref --short -q HEAD)" = "$ib" ] || { echo "swarm: the project folder is not on $ib, the swarm's branch: switch it back (git -C $root switch $ib), then merge" >&2; exit 1; }
+                 git -C "$root" merge-base --is-ancestor "$ib" "$tip" || { echo "swarm: task/$2 is not on top of $ib: rebase it onto $ib first" >&2; exit 1; }
+                 same_change "$root" "$r" "$(git -C "$root" rev-parse "$ib")" "$tip" || {
                    echo "swarm: task/$2 changed since its review (reviewed $rv, now $tip). Do not merge: reply to ORC-01 with REVIEW #$2 $tip, so the new commit is reviewed and tested first" >&2; exit 1; }
                  git -C "$root" merge -q --ff-only "task/$2" && echo "merged task/$2 at $tip" ;;
   worktree)      # swarm worktree <task-id>: the task's git worktree, made one way for every worker, from the repo root on branch
@@ -1393,6 +1411,6 @@ Act on it as the user's ruling, then go on with the plan." </dev/null >/dev/null
                  else fail=1; echo "FAIL  cost: no tokens read from the transcript of session ${sid:-?}: swarm cost and swarm budget would report \$0"; fi
                  for f in "$(transcripts)"/*/"$sid".jsonl; do [ -z "$sid" ] || [ ! -f "$f" ] || { rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; }; done
                  rm -rf "${tmp:?}"; exit $fail ;;
-  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | hire SESSION [options] \"<message>\" | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | restart | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install [<owner>/<repo>[@ref] [--roles A,B] [--plugin NAME] [--yes] [--force]] | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
+  help|-h|--help) echo "usage: swarm [\"<project idea>\"] | start [\"<idea>\"] | dashboard [port] | prefix | branch | roster | roles [on|off ROLE... | preset small|all] [--global] | plugins [ROLE | add|rm ROLE|shared ENTRY] | config [max-agents N | min-free-mem PCT | pause-free-mem PCT | playwright-slots N] | pw <command...> | heavy <command...> | guard | worker-prompt [SESSION] | hire SESSION [options] \"<message>\" | worker-flags SESSION | wake SESSION \"<message>\" | release SESSION | worktree TASK-ID | test-cmd [\"<command>\"|off] | pause | resume | stop | restart | say \"<text>\" | chat MSG-ID \"<reply>\" | answer ESC-ID \"<answer>\" | permit ASK-ID allow|deny | attach SESSION | resources [--json] | cost [--json] | budget [USD|off] | sessions | verify | install [<owner>/<repo>[@ref] [--roles A,B] [--plugin NAME] [--yes] [--force]] | check [ROLE...]  (SWARM_PREFIX overrides the prefix; SWARM_BG=1 starts ORC-01 in the background)" ;;
   *)             start "$@" ;;
 esac

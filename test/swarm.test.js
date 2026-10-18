@@ -134,6 +134,36 @@ echo "backgrounded · ok"`, { mode: 0o755 });
   assert.equal(cfg.projects[fs.realpathSync(dir)].hasTrustDialogAccepted, true);
 });
 
+test('start builds on a branch of its own: swarm/<prefix> from main, master, develop or trunk, else the branch you are on', () => {
+  const bin = tmp(); fs.writeFileSync(path.join(bin, 'claude'), "#!/bin/sh\necho '[]'\n", { mode: 0o755 }); fs.writeFileSync(path.join(bin, 'tasqx'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const start = (dir) => run(['start'], { cwd: dir, env: env(tmp(), { PATH: bin + ':' + process.env.PATH }) });
+  const mk = (name, branch) => { const dir = path.join(tmp(), name); fs.mkdirSync(dir); const r = repo(dir); if (branch) r.git('switch', '-qc', branch); return { dir, r }; };
+  // An existing repo on main: the swarm makes swarm/app from it and works there; main stays where it was.
+  const a = mk('app'); const mainAt = a.r.git('rev-parse', 'main');
+  assert.equal(start(a.dir).status, 0);
+  assert.equal(a.r.git('symbolic-ref', '--short', 'HEAD'), 'swarm/app'); assert.equal(fs.readFileSync(path.join(a.dir, '.swarm/branch'), 'utf8'), 'swarm/app\n');
+  assert.equal(a.r.git('rev-parse', 'main'), mainAt);
+  assert.equal(run(['branch'], { cwd: a.dir, env: env(tmp()) }).stdout.trim(), 'swarm/app');
+  // Uncommitted changes on main would go along with the switch: refused, nothing changed.
+  const d = mk('dirty'); fs.appendFileSync(path.join(d.dir, '.gitignore'), 'x\n');
+  const r = start(d.dir); assert.equal(r.status, 1); assert.match(r.stderr, /main has uncommitted changes: commit or stash them first/);
+  assert.equal(d.r.git('symbolic-ref', '--short', 'HEAD'), 'main'); assert.ok(!fs.existsSync(path.join(d.dir, '.swarm/branch')));
+  // Started on a branch of your own: that one.
+  const f = mk('feat', 'feature/x'); assert.equal(start(f.dir).status, 0);
+  assert.equal(f.r.git('symbolic-ref', '--short', 'HEAD'), 'feature/x'); assert.equal(fs.readFileSync(path.join(f.dir, '.swarm/branch'), 'utf8'), 'feature/x\n');
+});
+
+test('swarm merge fast-forwards the swarm\'s branch, never main, and only from the project folder on that branch', () => {
+  const dir = path.join(tmp(), 'ib'); fs.mkdirSync(path.join(dir, '.swarm'), { recursive: true }); const r = repo(dir);
+  r.git('switch', '-qc', 'swarm/ib'); fs.writeFileSync(path.join(dir, '.swarm/branch'), 'swarm/ib\n'); const mainAt = r.git('rev-parse', 'main');
+  r.git('switch', '-qc', 'task/3'); const c3 = r.commit('three.txt', 'three'); r.git('switch', '-q', 'swarm/ib');
+  fs.writeFileSync(path.join(dir, '.swarm/events.jsonl'), [{ type: 'project_start' }, { type: 'review_pass', task: '3', data: { commit: c3 } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  const merge = () => run(['merge', '3'], { cwd: dir, env: env(tmp(), { SWARM_PREFIX: 'ib' }) });
+  r.git('switch', '-q', 'main'); const off = merge(); assert.equal(off.status, 1); assert.match(off.stderr, /not on swarm\/ib, the swarm's branch/);
+  r.git('switch', '-q', 'swarm/ib'); const m = merge(); assert.equal(m.status, 0, m.stderr);
+  assert.equal(r.git('rev-parse', 'swarm/ib'), c3); assert.equal(r.git('rev-parse', 'main'), mainAt, 'main untouched');
+});
+
 test('start refuses a prefix whose tasqx project is archived from an earlier run', () => {
   const bin = tmp(), dir = path.join(tmp(), 'oldrun'); fs.mkdirSync(dir);
   fs.writeFileSync(path.join(bin, 'claude'), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
