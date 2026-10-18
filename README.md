@@ -48,23 +48,68 @@ swarm install     # marketplace plugins and MCP packages the roles use (see Tool
 swarm check       # starts each role once and confirms it loads exactly its tools
 ```
 
-## Quick start
+## Getting started
+
+Link the commands once (see [Install](#install)), then pick the way in that fits what you have.
+
+**A. A new project from an idea or a PRD** (best results: a written PRD)
 
 ```sh
-cd ~/projects/my-idea
-claude                                           # once per new folder: accept the trust prompt, then /exit
-swarm "Project: a CLI that counts words in a file. Go."   # starts my-idea-ORC-01 with the idea
+mkdir ~/projects/linkcheck && cd ~/projects/linkcheck
+cp ~/Desktop/PRD.md .                        # optional, and the best input: see "Writing a PRD" below
+git init -q && git add . && git commit -qm "Add the PRD"
+claude                                       # once per new folder: accept the trust prompt, then /exit
+SWARM_BG=1 swarm start "Build linkcheck as PRD.md describes. Plan the work yourself."
+swarm dashboard                              # second terminal: watch it in the browser
 ```
 
-Or run `swarm` on its own and type the idea at ORC-01's prompt. Run it from the project's folder, never from the kit folder, or the swarm builds inside the kit.
+Without a PRD, a one-line idea works too: `swarm "Project: a CLI that counts words in a file. Go."`.
 
-`swarm` works from any folder once it is linked (see Install). The folder you run it in is the project. It never picks or creates one itself:
-- **Git:** a folder that is not yet a repo with a commit gets `git init` and an empty `init` commit, because workers need worktrees.
-- **`.swarm/`:** holds the event log, the artifacts and the dashboard link. `.git/info/exclude` keeps it out of git.
-- **Prefix:** the folder name becomes the prefix of every session (`my-idea-ORC-01`, `my-idea-DEV-01`, …) and the name of the tasqx project. `SWARM_PREFIX=<name>` overrides it.
-- **Trust and computer use:** the folder is marked trusted in `~/.claude.json`, with computer use switched on for it.
+**B. A feature on an existing repo**
 
-Run it in your home folder by mistake and your home folder becomes the project, prefixed with your user name. Always `cd` into the project first.
+```sh
+cd ~/projects/my-app                         # any repo; commit or stash your changes first
+SWARM_BG=1 swarm start "Add CSV export to the reports page, as docs/csv-export.md describes."
+```
+
+Started on `main`, `master`, `develop` or `trunk`, the swarm makes its own branch `swarm/<folder>` and works only
+there: your branch stays exactly as it was. Started on another branch (`git switch -c feature/csv` first), it uses that
+one. `swarm branch` prints it. Nothing is ever pushed.
+
+**While it runs**
+
+- **The dashboard** shows the plan, every task moving through build, review, test and merge, who is hired, the cost
+  and the machine. Its chat (bottom right) talks to ORC-01: `swarm say "<text>"` does the same from a terminal.
+- **Questions for you** (escalations) appear on the dashboard with answer buttons, and as a desktop notification.
+  Say "decide details yourself and do not escalate" in your first message if you want none.
+- **Stop and continue later:** `swarm stop` ends every session and keeps all work; `swarm restart` picks the run up
+  again, also after a reboot.
+- **Your machine stays usable:** the guard eases off when the machine is under strain (it pauses workers and resumes
+  them when it calms).
+
+**When it is done**
+
+ORC-01 closes the project itself once the product owner role (PRD-01) has accepted it. The result is on the swarm's
+branch, reviewed and tested task by task. Then:
+
+```sh
+swarm verify                                 # the log against tasqx and git: expect "issues": []
+git log --oneline "$(swarm branch)"          # what was built
+gh pr create --head "$(swarm branch)"        # on an existing repo: open a PR from the swarm's branch
+```
+
+**What to expect.** A small CLI of about 11 tasks takes 1 to 1.5 hours and $25 to $40 (`swarm cost`). Most of the
+time goes into review and acceptance rounds: the reviewers and the product owner send real defects back (a crash on
+large input, an untested edge case, a README example that does not run) before anything merges.
+
+**Writing a PRD.** State the problem, the users, the goal, what is in scope and what is not, a few examples with the
+exact output you expect ("input A prints B, exit 1"), a quality bar (speed, platforms) and the stack and test
+command. No task list: the swarm researches the hard parts, writes the spec and plans the tasks itself, and every
+example becomes an acceptance check.
+
+> Run each project from its own folder, never from the kit folder. The folder you run `swarm` in is the project: its
+> name becomes the session prefix (`linkcheck-ORC-01`) and the tasqx project. `SWARM_PREFIX=<name>` overrides it.
+> A folder that is not yet a repo gets `git init` and a first commit; `.swarm/` (log, artifacts) stays out of git.
 
 In a second terminal, start the dashboard:
 
@@ -80,10 +125,11 @@ In nodeterm, add a **Browser** node and point it at that URL.
 
 | Command | What it does |
 |---------|--------------|
-| `swarm ["<idea>"]` / `swarm start ["<idea>"]` | Starts `<prefix>-ORC-01` in the current folder, with the idea as its first message. Creates a git repo with a first commit if there is none, keeps `.swarm/` out of git, and trusts the folder for Claude Code. Refuses when this project's ORC-01 is already running, or when the tasqx project of this prefix is archived from an earlier run (tasqx cannot delete a project, so use another folder name or `SWARM_PREFIX`). With `SWARM_BG=1`, ORC-01 starts as a background session (`claude attach <prefix>-ORC-01` opens it). |
+| `swarm ["<idea>"]` / `swarm start ["<idea>"]` | Starts `<prefix>-ORC-01` in the current folder, with the idea as its first message. Creates a git repo with a first commit if there is none, builds on a branch of its own (`swarm/<prefix>` when started on main, master, develop or trunk; refuses a tree with uncommitted changes first), keeps `.swarm/` out of git, and trusts the folder for Claude Code. Refuses when this project's ORC-01 is already running, or when the tasqx project of this prefix is archived from an earlier run (tasqx cannot delete a project, so use another folder name or `SWARM_PREFIX`). With `SWARM_BG=1`, ORC-01 starts as a background session (`claude attach <prefix>-ORC-01` opens it). |
 | `swarm help` | Prints usage |
 | `swarm dashboard [port]` | Serves the live dashboard for this folder, on the first free port from 8765 up unless you give one. Its Pause, Resume and Stop buttons control this project's swarm; only the page itself can use them (a required header and a localhost check keep other sites out). |
 | `swarm prefix` | Prints this folder's session prefix |
+| `swarm branch` | Prints the branch the swarm builds on: `swarm/<prefix>` when it was started on main, master, develop or trunk, else the branch it was started on (recorded in `.swarm/branch`) |
 | `swarm roster` | Prints the roster, without the roles switched off for this project |
 | `swarm roles [on\|off ROLE... \| preset small\|all] [--global]` | Shows or switches which roles this project (or, with `--global`, every project) may hire. A switched-off role is left out of `swarm roster` and its hire is refused. PLN, QA and TST, and the last builder, stay on. `small` keeps PRD, PLN, ARC, DEV, FED, REV, QA and TST. |
 | `swarm plugins [ROLE]` / `swarm plugins add\|rm ROLE\|shared ENTRY` | Shows each role's plugins, or adds or removes one for this project (`.swarm/manifest`). For every project, edit `plugins/manifest`. An entry is a folder in `plugins/`, a marketplace id, `playwright` or `computer-use`. |
@@ -97,12 +143,14 @@ In nodeterm, add a **Browser** node and point it at that URL.
 | `swarm resources [--json]` | The machine as the resource manager sees it: its strain over the last minute (green, yellow, orange, red, from the swap-out rate and load per core, never from free memory alone), workers against the budget, heavy slots in use, and what the guard eased. `swarm config resources auto\|eco\|max` sets how much of the machine the swarm takes: `auto` sizes it to the hardware (a worker per 2.5 GB, one heavy slot per 4 cores and per 4 GB), `eco` leaves more for you, `max` gives the swarm the machine (red at pressure level 4 still eases it). The dashboard shows it as the Machine chip in its header. `test/soak.sh` times foreground work against a loaded machine, by hand. |
 | `swarm heavy <command...>` | Runs a build or test suite in one of the machine's heavy slots (`swarm config heavy-slots N`, default one per 4 cores and per 4 GB, at least 1), waiting for a free one, with its parallelism capped to its share: `CARGO_BUILD_JOBS`, `MAKEFLAGS=-j` and Node's `--max-old-space-size`. Workers never type it: swarm-hooks routes their builds and test suites through it, and browser test runs through `swarm pw`. |
 | `swarm pw <command...>` | Runs a browser test suite (`swarm pw npx playwright test`) in one of the machine's `playwright-slots`, waiting for a free one. Workers run every browser suite through it. A slot is held exactly as long as the command runs, so a crashed run never blocks one. |
-| `swarm guard` | The guard, started by `swarm start`, one per machine. It **supervises** every open project (registered by `swarm start`, dropped at close or stop): when ORC-01's session has ended, it wakes it with the replies that came in after its last turn (at most every 2 minutes), with the workers that look stuck (waiting for input, silent for 15 minutes, or ended without answering their last brief; at most every 15 minutes), or after `heartbeat-min` (default 20) quiet minutes without an open escalation. It **completes** a task in tasqx and logs `task_complete` as soon as the task has a review pass, a test pass when a test was assigned, and a `merged` event, so finished work does not wait for ORC-01's next turn. It does so only when main took exactly the reviewed change (`review_pass` names the commit; compared by patch id, so a rebase onto a newer main passes): anything else, such as a change made after the review, is logged as `gate` with the reason and left to ORC-01. An ORC-01 that is running but idle is stopped (logged as `orc_stop`) when it has no live inbox watcher while news waits in the log, or when its context passed `orc-context-k`; the wake that follows resumes it, or starts it fresh (`orc_fresh`). When every task is complete and the last acceptance verdict is ACCEPT, it wakes ORC-01 to close the project (stopping an idle one first); after `project_close` it ends every session of the project still running (ORC-01 once its turn is over) and drops the project from the registry. The stuck workers also go to `.swarm/stuck`, where ORC-01's inbox watcher picks them up while ORC-01 runs. It sends a desktop notification for every new escalation and every session that waits on a person, and tells you when ORC-01 does not respond to three wakes or a project stays idle through three heartbeats. Each wake is logged as `wake`. It also **guards memory**: every 20 seconds: when memory drops under `pause-free-mem` while two or more swarms run, it pauses the newest swarm whole (ORC-01, workers and their child processes, with SIGSTOP), one swarm at a time. Once memory is back at `min-free-mem` it resumes the last one it paused. It never pauses the last running swarm, so with enough memory, or a single swarm, it does nothing. It logs `pause` and `resume` to the swarm's log, and the dashboard shows a Paused banner. It stops a minute after the last project leaves the registry, or after `guard-idle-min` minutes with no swarm session running, and resumes everything it paused when it stops. `swarm start`, every hire and every wake start it again if it is not running. |
+| `swarm guard` | The guard, started by `swarm start`, one per machine. It **supervises** every open project (registered by `swarm start`, dropped at close or stop): when ORC-01's session has ended, it wakes it with the replies that came in after its last turn (at most every 2 minutes), with the workers that look stuck (waiting for input, silent for 15 minutes, or ended without answering their last brief; at most every 15 minutes), or after `heartbeat-min` (default 20) quiet minutes without an open escalation. It **completes** a task in tasqx and logs `task_complete` as soon as the task has a review pass, a test pass when a test was assigned, and a `merged` event, so finished work does not wait for ORC-01's next turn. It does so only when the swarm's branch took exactly the reviewed change (`review_pass` names the commit; compared by patch id, so a rebase onto a newer tip passes): anything else, such as a change made after the review, is logged as `gate` with the reason and left to ORC-01. An ORC-01 that is running but idle is stopped (logged as `orc_stop`) when it has no live inbox watcher while news waits in the log, or when its context passed `orc-context-k`; the wake that follows resumes it, or starts it fresh (`orc_fresh`). When every task is complete and the last acceptance verdict is ACCEPT, it wakes ORC-01 to close the project (stopping an idle one first); after `project_close` it ends every session of the project still running (ORC-01 once its turn is over) and drops the project from the registry. The stuck workers also go to `.swarm/stuck`, where ORC-01's inbox watcher picks them up while ORC-01 runs. It sends a desktop notification for every new escalation and every session that waits on a person, and tells you when ORC-01 does not respond to three wakes or a project stays idle through three heartbeats. Each wake is logged as `wake`. It also **guards memory**: every 20 seconds: when memory drops under `pause-free-mem` while two or more swarms run, it pauses the newest swarm whole (ORC-01, workers and their child processes, with SIGSTOP), one swarm at a time. Once memory is back at `min-free-mem` it resumes the last one it paused. It never pauses the last running swarm, so with enough memory, or a single swarm, it does nothing. It logs `pause` and `resume` to the swarm's log, and the dashboard shows a Paused banner. It stops a minute after the last project leaves the registry, or after `guard-idle-min` minutes with no swarm session running, and resumes everything it paused when it stops. `swarm start`, every hire and every wake start it again if it is not running. |
 | `swarm worker-prompt [SESSION]` | Prints the shared worker prompt, plus that role's add-on if it has one |
 | `swarm hire SESSION [--model M --effort E] "<first message>"` | Starts a worker, the one way ORC-01 hires: checks the hire gate (a switched-off role, `max-agents` or the worker budget, strain, memory, the spending budget) and starts nothing when it refuses, exiting 1 with the reason; otherwise starts `claude --bg` with the session's isolation flags, its role's plugins and the worker prompt. (`claude --bg $(swarm worker-flags …)` cannot refuse: `claude --bg` ignores an option it does not know, so a refused hire would start without any of the kit's flags.) |
 | `swarm worker-flags SESSION` | Prints the flags that give a session its tools: isolation, the shared MCP servers and the role's plugins. `swarm hire` uses it; for a hire, use `swarm hire`. |
 | `swarm wake SESSION "<message>"` | Resumes a worker whose background session has ended, under the same session id and with its context, and hands it the message. ORC-01 uses it instead of hiring again. |
 | `swarm pause` / `swarm resume` / `swarm stop` | This project's whole swarm, ORC-01 included. `pause` freezes every session and every process they run until `resume`; the memory guard never resumes or counts a swarm you paused. `stop` ends them all the way `release` ends one worker. The dashboard's Pause, Resume and Stop buttons run these. Each is logged as `pause`, `resume` or `stop` by `swarm`. |
+| `swarm restart` | Continues a stopped run: registers it with the guard again and starts a fresh ORC-01 from tasqx and the log, with a digest of the open work. The worktrees and branches of open tasks are where `stop` left them. |
+| `swarm merge <task-id>` | The builder's merge step: fast-forwards the swarm's branch to `task/<id>`, only when that is exactly the change the last review passed (and the test, when one was assigned). Anything changed since goes back for review first. |
 | `swarm release SESSION` | Stops a worker and every process it left running: its own process tree, plus whatever it detached (a dev server, a build, a background command), found by the `CLAUDE_CODE_SESSION_ID` Claude Code puts in each tool command's environment. TERM first, KILL after 5 seconds. Works on a session that already ended by itself. `claude stop` alone leaves those processes behind. ORC-01 is not released this way. |
 | `swarm verify` | Checks this project's replay log against tasqx, git and `.swarm/artifacts/`, using the dashboard's own rules. Prints a JSON summary and exits 1 on any issue. |
 | `swarm install` | Installs the marketplace plugins in `plugins/manifest` (left disabled for your own sessions) and pre-fetches the pinned MCP packages |
@@ -199,14 +247,14 @@ RES-01 or ARC-01 runs a spike on anything that depends on how the real world beh
 **Review.** No task is done on the word of the worker who did it. A different worker reviews it against the task's checks. QA also checks a sample of the answers against an independent source, so output that is well formatted but wrong fails.
 
 **Merging.** Each task is built in its own git worktree on the branch `task/<id>`. After a review PASS and a test PASS from TST-01 on the release build, ORC-01 sends `MERGE #<id>`. The builder then:
-1. rebases onto `main` and runs the tests
-2. fast-forwards `main`
+1. rebases onto the swarm's branch (`swarm branch`) and runs the tests
+2. fast-forwards that branch with `swarm merge <id>`, which refuses anything but the reviewed and tested change
 3. removes the worktree and the branch
 4. replies `MERGED #<id>`
 
-Only then is the task completed. A project closes only when `git worktree list` shows just `main`.
+Only then is the task completed. A project closes only when `git worktree list` shows just the project folder.
 
-**Acceptance.** At the end of each milestone, QA runs the whole product on `main` from a clean checkout. Then PRD-01 uses it as the target user would and replies ACCEPT or REJECT. Every gap becomes a new task.
+**Acceptance.** At the end of each milestone, QA runs the whole product on the swarm's branch from a clean checkout. Then PRD-01 uses it as the target user would and replies ACCEPT or REJECT. Every gap becomes a new task.
 
 **Advice.** Before a decision that is hard to undo, ORC-01 asks the role that knows the area (ARC-01, SEC-01, LEG-01, UXR-01, FIN-01) for an answer of at most 150 words. It makes the decision itself and records whose advice it took.
 
