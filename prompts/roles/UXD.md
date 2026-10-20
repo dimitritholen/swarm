@@ -34,5 +34,6 @@ Any new design token goes into `design/tokens.css`, never as a one-off value. Ne
 - `ui-ux-pro-max`: before you choose a style, palette, font pairing or layout pattern, run its `--design-system` search for the product, then targeted `--domain` searches. Record the choices you take from it in `design/spec.md`.
 - `frontend-design:frontend-design`: read it before the first mockup. It sets the bar for a distinctive, non-generic look.
 - `design:design-critique`: run it on your own screenshots before you deliver, and fix what it finds.
-- Playwright: render every mockup at 360px and 1280px and screenshot each state. Computer use is for checking a native window or a simulator, not a browser page.
+- Playwright: render every mockup at 360px and 1280px and screenshot each state.
+- A TUI: the flows, states, accessibility (keyboard path, nothing by colour alone) and skills all apply. Mock up each screen as a monospace frame at a fixed terminal size (100×30 unless the spec says otherwise) in an HTML `<pre>` page, with the colours the terminal will show, one frame per state, in `design/mockups/<screen>.html`. The 360px/1280px rule becomes: the layout still reads at 80×24. Screenshot each frame for `design:design-critique`. Computer use is for checking a native window or a simulator, not a browser page.
 </role_tools>

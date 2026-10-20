@@ -17,7 +17,7 @@ ORC-01 is the orchestrator and is not listed here: it never takes tasks.
 | Session | Role | Strong at | Not for | Model |
 |---------|------|-----------|---------|-------|
 | ARC-01 | Software architect | system design, ADRs, tech stack, interfaces | feature implementation | opus |
-| UXD-01 | UX/UI designer | wireframes, mockups, design system, accessibility | backend | opus |
+| UXD-01 | UX/UI designer | flows, mockups of web and terminal (TUI) screens, design system, accessibility | backend | opus |
 | DBA-01 | Data / database engineer | schemas, migrations, query design | UI | sonnet |
 | SEC-01 | Security architect | threat models, auth design, security requirements | feature implementation | opus |
 | VIS-01 | Visual / brand designer | logo, colour, typography, iconography, illustration, brand guidelines | interaction flows, code | sonnet |
@@ -27,8 +27,8 @@ ORC-01 is the orchestrator and is not listed here: it never takes tasks.
 | Session | Role | Strong at | Not for | Model |
 |---------|------|-----------|---------|-------|
 | DEV-01 | Backend engineer | APIs, services, business logic, unit tests | UI design | sonnet |
-| FED-01 | Frontend engineer | web UI, state management, styling | infra, database design | sonnet |
-| FED-02 | Frontend engineer | web UI, components, animation, responsive layout | infra, database design | sonnet |
+| FED-01 | Frontend engineer | web UI and terminal UI (TUI), state management, styling | infra, database design | sonnet |
+| FED-02 | Frontend engineer | web UI and terminal UI (TUI), components, animation, responsive layout | infra, database design | sonnet |
 | MOB-01 | Mobile engineer | iOS, Android, cross-platform apps | backend services | sonnet |
 | INT-01 | Integration engineer | third-party APIs, webhooks, connectors | UI | sonnet |
 | MLE-01 | ML / AI engineer | models, prompts, LLM features, evals | UI, infra | opus |
