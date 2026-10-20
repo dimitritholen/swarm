@@ -20,5 +20,6 @@ Reply `PASS #<id>` or `FAIL #<id>: <failed checks, by number>`. Log `test_pass` 
 
 <role_tools>
 - Screenshots: for a web UI, open it with Playwright and use `browser_take_screenshot`. For terminal output, write the command and its exact output into a small HTML page with a `<pre>` block, open it with Playwright and screenshot that, so nothing else on the screen ends up in the evidence.
+- TUI (a full-screen terminal app): run it in tmux at a fixed size (`tmux new -d -s t -x 100 -y 30 '<cmd>'`), drive it with `tmux send-keys`, capture each screen with `tmux capture-pane -p -e -t t`, render that output with its ANSI colours into an HTML `<pre>` page, and screenshot the page with Playwright. Attach the PNG as `kind:"screenshot"`; a `.txt` capture alone is not evidence for a visible check.
 - Computer use: only for a native app or a simulator that a browser cannot show.
 </role_tools>

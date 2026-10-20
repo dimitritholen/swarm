@@ -776,7 +776,7 @@ details>summary:hover{color:var(--accent)}
             </template>
           </dl>
 
-          <template data-k="if" value="{{sel.hasShots}}">
+          <template data-k="if" value="{{sel.hasEvidence}}">
             <section aria-label="Evidence" style="display: flex; flex-direction: column; gap: 12px">
               <div style="display: flex; align-items: center; gap: 10px">
                 <h3 style="margin: 0; font-size: 13px; font-weight: 600">Evidence</h3>
@@ -799,6 +799,13 @@ details>summary:hover{color:var(--accent)}
                     </template>
                   </div>
                 </div>
+              </template>
+              <template data-k="for" list="{{sel.files}}" as="f">
+                <a href="{{f.src}}" target="_blank" rel="noopener" title="{{f.path}}" style="display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--text); text-decoration: none; min-width: 0">
+                  <span class="nw" style="font-family: var(--mono); font-size: 11px; color: var(--faint)">{{f.kind}}</span>
+                  <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--line-strong)">{{f.caption}}</span>
+                  <span class="nw" style="margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--faint)">{{f.by}} · {{f.time}}</span>
+                </a>
               </template>
             </section>
           </template>
@@ -833,7 +840,7 @@ details>summary:hover{color:var(--accent)}
                   <li style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px">
                     <span class="badge" style="margin-top: 1px; color: {{f.color}}; background: color-mix(in srgb, {{f.color}} 13%, transparent); font-family: var(--mono)">{{f.sev}}</span>
                     <template data-k="if" value="{{f.isUx}}"><span class="badge" title="Usability: friction a user hits, with a proposed improvement" style="margin-top: 1px; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); font-family: var(--mono)">ux</span></template>
-                    <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; line-height: 1.5">{{f.what}}</span><template data-k="if" value="{{f.hasWhere}}"><span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{f.where}}</span></template></span>
+                    <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; line-height: 1.5">{{f.what}}</span><template data-k="if" value="{{f.hasWhere}}"><span style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{f.where}}</span></template><template data-k="if" value="{{f.hasRepro}}"><span style="font-size: 12px; line-height: 1.5; color: var(--muted)">Repro: {{f.repro}}</span></template><template data-k="if" value="{{f.hasFix}}"><span style="font-size: 12px; line-height: 1.5; color: var(--muted)">Fix: {{f.fix}}</span></template></span>
                     <span class="nw" style="font-family: var(--mono); font-size: 11.5px; color: var(--faint)">{{f.by}} · {{f.stage}}</span>
                   </li>
                 </template>
@@ -1122,7 +1129,7 @@ const Component = {
     };
     const addFindings = (t, list, by, stage) => (list || []).forEach((f) => {
       if (typeof f === 'string') { const m = /^(\w+):\s*(.*)$/.exec(f); t.findings.push({ sev: m ? m[1] : 'note', what: m ? m[2] : f, where: '', by: by, stage: stage }); return; }
-      t.findings.push({ sev: f.sev || f.severity || 'note', kind: f.kind || '', what: f.what || f.issue || '', where: f.where || (f.file ? f.file + (f.line ? ':' + f.line : '') : ''), by: by, stage: stage });
+      t.findings.push({ sev: f.sev || f.severity || 'note', kind: f.kind || '', what: f.what || f.issue || f.summary || f.text || '', repro: [].concat(f.repro || []).join('; '), fix: f.fix || f.improvement || '', where: f.where || (f.file ? f.file + (f.line ? ':' + f.line : '') : ''), by: by, stage: stage });
     });
     for (const e of events) {
       const d = e.data || {};
@@ -1850,7 +1857,7 @@ class Component extends DCLogic {
       });
       const pN = checks.filter((c) => c.passed).length; const fN = checks.filter((c) => c.failed).length;
       const sevColor = (sv) => ['blocker', 'critical', 'high', 'major'].indexOf(sv) !== -1 ? 'var(--danger)' : (['minor', 'medium', 'low'].indexOf(sv) !== -1 ? 'var(--warn)' : 'var(--muted)');
-      const findings = t.findings.map((f) => ({ sev: f.sev, isUx: f.kind === 'ux', what: f.what, where: f.where, hasWhere: !!f.where, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
+      const findings = t.findings.map((f) => ({ sev: f.sev, isUx: f.kind === 'ux', what: f.what, where: f.where, hasWhere: !!f.where, repro: f.repro, hasRepro: !!f.repro, fix: f.fix, hasFix: !!f.fix, by: f.by, stage: f.stage, color: sevColor(f.sev) }));
       const TYPE_COLOR = { decision: 'var(--accent)', escalate: 'var(--danger)', stall: 'var(--danger)', pause: 'var(--warn)', resume: 'var(--l-done)', stop: 'var(--danger)', answer: 'var(--l-done)', wake: 'var(--accent)', orc_stop: 'var(--accent)', orc_fresh: 'var(--accent)', blocked: 'var(--danger)', review_fail: 'var(--danger)', test_fail: 'var(--danger)', review_pass: 'var(--l-done)', test_pass: 'var(--l-done)', merged: 'var(--l-done)', task_complete: 'var(--l-done)', delivered: 'var(--l-review)', message: 'var(--muted)', reply: 'var(--muted)', waiting: 'var(--danger)', advice: 'var(--accent)', advice_request: 'var(--accent)', accept: 'var(--l-done)', reject: 'var(--danger)' };
       const events = t.events.slice().reverse().map((e) => {
         const a = sid(e.actor); const d = e.data || {};
@@ -1882,6 +1889,9 @@ class Component extends DCLogic {
         hasTasqx: !!tq, notes: tq ? tq.annotations.map((a, i) => ({ n: i + 1, body: a.body, time: hm(a.created) })) : [], noteCount: tq ? String(tq.annotations.length) : '',
         events: events, eventCount: String(events.length),
         hasShots: imgsOf(t).length > 0, shotCount: imgsOf(t).length,
+        // Evidence that is not an image (a text capture, a log) is listed as a link, so it never goes unseen.
+        files: t.artifacts.filter((a) => !isImg(a) && Component.src(a.path)).map((a) => ({ src: Component.src(a.path), path: a.path, caption: a.caption, kind: a.kind, by: a.by, time: hm(a.ts) })),
+        hasEvidence: t.artifacts.some((a) => isImg(a) || Component.src(a.path)),
         shotGroups: (() => {
           const groups = [];
           imgsOf(t).forEach((a, i) => {
@@ -2036,7 +2046,7 @@ class Component extends DCLogic {
       clearAll: () => this.setState({ query: '', agent: null, tag: '', prio: '', milestone: '', blockedOnly: false, attentionOnly: false, hideDone: false }),
       shownCount: shown, lanes: lanes,
       hasLb: !!lb, lb: lb || { strip: [] }, closeLb: () => this.setState({ lb: null }),
-      hasSel: !!sel, sel: sel || { meta: [], checks: [], notes: [], events: [], relations: [], decisions: [], findings: [], ruling: { data: [] }, delivery: { files: [] }, stall: {}, esc: {}, shotGroups: [] },
+      hasSel: !!sel, sel: sel || { meta: [], checks: [], notes: [], events: [], relations: [], decisions: [], findings: [], ruling: { data: [] }, delivery: { files: [] }, stall: {}, esc: {}, shotGroups: [], files: [] },
       closeSel: () => this.setState({ sel: null, lb: null }),
       tabOverview: s.tab === 'overview', tabDecisions: s.tab === 'decisions', tabNotes: s.tab === 'notes', tabActivity: s.tab === 'activity',
       showOverview: () => this.setState({ tab: 'overview' }), showDecisions: () => this.setState({ tab: 'decisions' }),

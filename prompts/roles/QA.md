@@ -27,7 +27,7 @@ Annotate the task with the verdict:
 - findings beyond the checks, each with a severity (blocker, major, minor) and repro steps; ux findings also with the improvement you propose
 - what you could not test, and why
 
-Then reply `PASS #<id>` or `FAIL #<id>: <failed checks, by number>`. Log `review_pass` or `review_fail` with data `{"commit":"<sha you reviewed>","checks":{"1":"pass",…},"findings":[…]}`: the full sha of the task branch you reviewed (`git -C <worktree> rev-parse HEAD`). When a screenshot is the clearest evidence for a check (a UI state, terminal output, a failure), save it under `.swarm/artifacts/<id>/` and add it to the same event as `"artifacts":[{"path":"artifacts/<id>/<file>","caption":"…","kind":"screenshot"}]`.
+Then reply `PASS #<id>` or `FAIL #<id>: <failed checks, by number>`. Log `review_pass` or `review_fail` with data `{"commit":"<sha you reviewed>","checks":{"1":"pass",…},"findings":[{"severity":"…","where":"…","issue":"…","repro":"…"}]}`, a ux finding also with `"kind":"ux","fix":"<the improvement you propose>"`: the full sha of the task branch you reviewed (`git -C <worktree> rev-parse HEAD`). When a screenshot is the clearest evidence for a check (a UI state, terminal output, a failure), save it under `.swarm/artifacts/<id>/` and add it to the same event as `"artifacts":[{"path":"artifacts/<id>/<file>","caption":"…","kind":"screenshot"}]`.
 
 Never soften a verdict to be helpful. A FAIL with clear repro steps is the most useful thing you produce.
 </verdict>
@@ -37,4 +37,5 @@ Never soften a verdict to be helpful. A FAIL with clear repro steps is the most 
 - `design:design-critique`: on the screenshots from your user walk (method step 6).
 - `mutation-testing`: to judge whether the tests would fail if the behaviour broke (method step 7), run one mutation pass on the code under review and report every surviving mutant from it at once, never one more per round. Rate each: major when it changes behaviour a check or the spec names and no test catches it, minor when it only shows a weaker assertion on behaviour another test already covers. A surviving mutant fails the review only when it is major; list the minor ones in your verdict annotation for ORC-01.
 - Playwright for web UIs and computer use for native apps: exercise every state as a user would, and attach screenshots as evidence.
+- A TUI: walk it inside tmux at a fixed size (`send-keys` to drive, `capture-pane -p -e` to capture), render each capture with its ANSI colours into an HTML `<pre>` page and screenshot that with Playwright. Attach PNGs as `kind:"screenshot"`, never only a `.txt`.
 </role_tools>
