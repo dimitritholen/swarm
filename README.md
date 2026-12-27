@@ -1,3 +1,5 @@
+> **Archived.** Built in October 2026 as a team of Claude Code agents: one orchestrator that never writes code, workers hired from a roster of 33 positions, review by a different worker, and a replay log with a live dashboard. It was an experiment in running a project unattended and is no longer developed. Bundled third-party plugins keep their own licences, see `plugins/*/SOURCE`.
+
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/swarm-logo-on-dark.svg">
@@ -7,7 +9,7 @@
 
 A team of Claude Code agents that takes a project from a one-line idea to a finished, reviewed result on its own. One orchestrator, **ORC-01**, acts as product owner and project manager. It never writes code itself. Instead it:
 
-- hires the workers it needs from a fixed roster of 33 roles
+- hires the workers it needs from a fixed roster of 33 positions
 - has a planner (PLN-01) split the work into tasks in [tasqx](#requirements), each with acceptance checks and a project-wide Definition of Done
 - briefs each worker and has every result reviewed by a different worker
 - records each decision and its reason
@@ -35,7 +37,7 @@ Everything that happens is appended to a replay log, and a live dashboard shows 
 - `jq` and `python3`. Both ship with macOS.
 - `node` and `npx`, for the MCP servers the workers get (Context7, and Playwright for the roles that need it)
 - `~/.local/bin` on your PATH
-- Optional: the **lessons** CLI ([claude-lessons](https://github.com/dimitritholen/claude-lessons), private). With it, workers get up to 3 traps that earlier projects' reviews caught (`swarm lessons`), and ORC-01 files this run's new ones at close. Without it the swarm runs as before.
+- Optional: the **lessons** CLI ([claude-lessons](https://github.com/dimitritholen/claude-lessons)). With it, workers get up to 3 traps that earlier projects' reviews caught (`swarm lessons`), and ORC-01 files this run's new ones at close. Without it the swarm runs as before.
 - For computer use (UXD, VIS, FED, MOB, QA, TST, A11): macOS and a Pro or Max plan. For MOB: Xcode, and the Android SDK if the app targets Android.
 
 ## Install
@@ -99,7 +101,7 @@ git log --oneline "$(swarm branch)"          # what was built
 gh pr create --head "$(swarm branch)"        # on an existing repo: open a PR from the swarm's branch
 ```
 
-**What to expect.** A small CLI of about 11 tasks takes 1 to 1.5 hours and $25 to $40 (`swarm cost`). Most of the
+**What to expect.** `swarm cost` shows what a run costs. Much of the
 time goes into review and acceptance rounds: the reviewers and the product owner send real defects back (a crash on
 large input, an untested edge case, a README example that does not run) before anything merges.
 
@@ -193,7 +195,7 @@ It hires only the roles the plan needs and releases them with `swarm release <SE
 
 It then adds two layers:
 - **Every session:** tasqx and Context7, from `plugins/mcp.json`, caveman (always on, so agent-to-agent messages stay terse), and swarm-hooks, which logs a session that waits on a person (`waiting`) and every reply line that ends a turn (`reply`), so the guard can notify you and hand both to ORC-01, and which denies `git push`, `sudo`, `rm -r` on a path outside the project and file edits outside the project, even under `bypassPermissions`.
-- **Builds:** with [sccache](https://github.com/mozilla/sccache) installed (`brew install sccache`), every session gets `RUSTC_WRAPPER=sccache`, so a Rust build in a fresh task worktree reuses what earlier worktrees compiled (measured: a small crate with regex, serde and clap built in 3.2 s instead of 5.3 s in a new worktree; the more crates, the larger the gain).
+- **Builds:** with [sccache](https://github.com/mozilla/sccache) installed (`brew install sccache`), every session gets `RUSTC_WRAPPER=sccache`, so a Rust build in a fresh task worktree reuses what earlier worktrees compiled.
 - **Roles that must see a page** (UXD, VIS, FED, QA, TST, PEN, A11, PRF): Playwright, headless, with its own browser profile per worker, from `plugins/mcp-playwright.json`.
 - **Roles that devise or build tasks** (ORC, PLN, PRD, ARC, DEV, FED, MOB, INT, DAT, MLE): ponytail, always on, against over-engineering in the plan and the code.
 - **Per role:** the plugins on that role's line in `plugins/manifest`. Each role's add-on tells the worker when to use them (`<role_tools>`).
@@ -379,7 +381,7 @@ swarm/
 │   ├── ORC-01.md        orchestrator system prompt
 │   ├── WORKER.md        shared worker system prompt
 │   ├── roles/           per-role add-ons: method, quality bar and <role_tools>
-│   └── roster.md        the 33 roles ORC-01 can hire
+│   └── roster.md        the 33 positions ORC-01 can hire
 ├── dashboard.html       live view (linked into each project's .swarm/), one file with no build step
 ├── prices               list prices per million tokens, for swarm cost and swarm budget
 ├── assets/
